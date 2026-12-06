@@ -135,11 +135,6 @@ fun InspectionsScreen(
         }
     }
 
-    // Area chosen → the app camera (photo, watermarked, ≤ 2000 px).
-    state.cameraArea?.let {
-        CameraCaptureScreen(mode = CameraMode.PHOTO, onCaptured = { p -> onIntent(InspectionsIntent.PhotoTaken(p)) }, onClose = { onIntent(InspectionsIntent.CloseCamera) })
-        return
-    }
     Box(Modifier.fillMaxSize().background(AuthColors.Background)) {
         val selected = state.selected
         when {
@@ -160,6 +155,11 @@ fun InspectionsScreen(
             dismissButton = { TextButton(onClick = { onIntent(InspectionsIntent.AskAcknowledge(false)) }) { Text(stringResource(R.string.add_property_cancel), color = AuthColors.Body, fontFamily = Inter) } },
             containerColor = AuthColors.Card,
         )
+    }
+    // Area chosen → the app camera (photo, watermarked, ≤ 2000 px), on top of the form so the
+    // scroll position is the same after the photo.
+    state.cameraArea?.let {
+        CameraCaptureScreen(mode = CameraMode.PHOTO, onCaptured = { p -> onIntent(InspectionsIntent.PhotoTaken(p)) }, onClose = { onIntent(InspectionsIntent.CloseCamera) })
     }
 }
 

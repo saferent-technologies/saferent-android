@@ -40,6 +40,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,6 +72,16 @@ fun AddPropertyScreen(
     ownership: com.saferenttechnologies.android.presentation.owner.OwnershipState = com.saferenttechnologies.android.presentation.owner.OwnershipState(),
     onOwnershipIntent: (com.saferenttechnologies.android.presentation.owner.OwnershipIntent) -> Unit = {},
 ) {
+    // Declared before the camera / video / 360 screens return early, so coming back from the
+    // camera keeps the same scroll position (only a new step starts at the top).
+    val scroll = rememberScrollState()
+    var shownStep by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableIntStateOf(state.step) }
+    LaunchedEffect(state.step) {
+        if (state.step != shownStep) {
+            shownStep = state.step
+            scroll.scrollTo(0)
+        }
+    }
     val camera = state.camera
     if (camera != null) {
         CameraCaptureScreen(
@@ -125,8 +137,6 @@ fun AddPropertyScreen(
                     RetryBox(onRetry = { onIntent(AddPropertyIntent.Retry) })
                 }
             } else {
-                val scroll = rememberScrollState()
-                LaunchedEffect(state.step) { scroll.scrollTo(0) }
                 Column(
                     Modifier
                         .fillMaxSize()

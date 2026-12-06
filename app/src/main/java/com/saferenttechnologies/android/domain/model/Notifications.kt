@@ -50,6 +50,8 @@ sealed interface NavRoute {
     data class Announcements(val id: String? = null) : NavRoute
     data class SupportTicket(val ticketId: String?) : NavRoute
     data object Referrals : NavRoute
+    /** Landlord plans, payments and invoices ("/billing"). */
+    data object Billing : NavRoute
     data object MyDocuments : NavRoute
     data object Notifications : NavRoute
     data object Home : NavRoute
@@ -68,7 +70,8 @@ sealed interface NavRoute {
             this == Applications || this == Notifications || this == Home || this is Invitation ||
             this is LeaseDetail || this == Leases || this == Rent || this == RentRequests ||
             this == Maintenance || this is RequestDetail || this is Announcements || this == MyDocuments ||
-            this is SupportTicket || this == OwnerVerification || this is KycReturn || this is Visit || this is Safety || this is Compliance || this is Qr
+            this is SupportTicket || this == OwnerVerification || this is KycReturn || this is Visit || this is Safety || this is Compliance || this is Qr ||
+            this == Billing || this == Referrals
 }
 
 /**
@@ -142,7 +145,8 @@ object DeepLinkRouter {
             "maintenance", "requests" -> second?.let { NavRoute.RequestDetail(it) } ?: NavRoute.Maintenance
             "announcements" -> NavRoute.Announcements(second)
             "support" -> NavRoute.SupportTicket(second)
-            "referrals" -> NavRoute.Referrals
+            "referrals", "referral" -> NavRoute.Referrals
+            "billing", "plans", "subscription", "invoices" -> NavRoute.Billing
             "my-documents" -> NavRoute.MyDocuments
             "notifications" -> NavRoute.Notifications
             "dashboard", "home" -> NavRoute.Home
@@ -192,7 +196,8 @@ object DeepLinks {
 
     /** A link opened by someone of the wrong role can't open its screen (→ "isn't available for your account"). */
     fun allowedFor(route: NavRoute, isTenant: Boolean): Boolean = when (route) {
-        is NavRoute.PropertyDetail, NavRoute.MyProperties, NavRoute.OwnerVerification, is NavRoute.KycReturn, is NavRoute.Safety, is NavRoute.Compliance -> !isTenant
+        is NavRoute.PropertyDetail, NavRoute.MyProperties, NavRoute.OwnerVerification, is NavRoute.KycReturn, is NavRoute.Safety, is NavRoute.Compliance,
+        NavRoute.Billing, NavRoute.Referrals -> !isTenant
         NavRoute.Explore, is NavRoute.Invitation -> isTenant
         else -> true
     }

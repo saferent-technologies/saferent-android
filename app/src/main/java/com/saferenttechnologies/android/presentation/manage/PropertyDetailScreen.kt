@@ -167,11 +167,6 @@ fun PropertyDetailScreen(
         }
     }
 
-    val camera = state.camera
-    if (camera != null) {
-        CameraCaptureScreen(mode = camera, onCaptured = { onIntent(PropertyDetailIntent.Captured(it)) }, onClose = { onIntent(PropertyDetailIntent.CloseCamera) })
-        return
-    }
     BackHandler { onIntent(PropertyDetailIntent.Close) }
 
     Box(Modifier.fillMaxSize().background(AuthColors.Background)) {
@@ -407,6 +402,10 @@ fun PropertyDetailScreen(
     ApprovalDialogs(state, onIntent)
     state.openUnitId?.let { id -> state.detail?.property?.units?.firstOrNull { it.id == id }?.let { FlatSheet(state, it, onIntent) } }
     state.decision?.let { DecisionDialog(state, it, onIntent) }
+    // Camera on top of the screen (not instead of it) → back on the same scroll position after a photo.
+    state.camera?.let { camera ->
+        CameraCaptureScreen(mode = camera, onCaptured = { onIntent(PropertyDetailIntent.Captured(it)) }, onClose = { onIntent(PropertyDetailIntent.CloseCamera) })
+    }
 }
 
 @Composable

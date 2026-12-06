@@ -678,6 +678,38 @@ fun PricingStep(state: AddPropertyState, onIntent: (AddPropertyIntent) -> Unit) 
     } else {
         OutlineAction(stringResource(R.string.add_property_add_charge), R.drawable.ic_add, modifier = Modifier.fillMaxWidth()) { adding = true }
     }
+
+    // Benefits for tenants ("200 units of electricity free every month" …).
+    Spacer(Modifier.height(22.sdp))
+    SectionTitle(stringResource(R.string.add_property_benefits))
+    Spacer(Modifier.height(6.sdp))
+    Text(stringResource(R.string.add_property_benefits_hint), color = AuthColors.Body, fontFamily = Inter, fontSize = 12.ssp, lineHeight = 17.ssp)
+    Spacer(Modifier.height(8.sdp))
+    state.benefits.forEachIndexed { i, b ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("• $b", color = AuthColors.Ink, fontFamily = Inter, fontSize = 14.ssp, modifier = Modifier.weight(1f))
+            IconButtonSmall(R.drawable.ic_delete, stringResource(R.string.add_property_delete)) { onIntent(AddPropertyIntent.RemoveBenefit(i)) }
+        }
+    }
+    if (state.benefits.size < com.saferenttechnologies.android.domain.model.PropertyForms.BENEFITS_MAX) {
+        var benefit by remember { mutableStateOf("") }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = benefit,
+                onValueChange = { benefit = it.take(com.saferenttechnologies.android.domain.model.PropertyForms.BENEFIT_MAX) },
+                label = { Text(stringResource(R.string.add_property_add_benefit), fontFamily = Inter) },
+                singleLine = true,
+                shape = RoundedCornerShape(12.sdp),
+                colors = propertyFieldColors(),
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.sdp))
+            IconButtonSmall(R.drawable.ic_add, stringResource(R.string.add_property_add)) {
+                onIntent(AddPropertyIntent.AddBenefit(benefit))
+                benefit = ""
+            }
+        }
+    }
 }
 
 @Composable
@@ -917,19 +949,15 @@ private fun FlatPanelSection(state: AddPropertyState, unitLabel: String, onInten
     Text(stringResource(R.string.apartment_flat_amenities, word), color = AuthColors.Ink, fontFamily = Inter, fontWeight = FontWeight.SemiBold, fontSize = 15.ssp)
     Text(stringResource(R.string.apartment_flat_amenities_hint), color = AuthColors.Body, fontFamily = Inter, fontSize = 12.ssp)
     Spacer(Modifier.height(10.sdp))
-    state.amenityGroups.forEach { group ->
-        if (group.label.isNotBlank()) {
-            Text(group.label, color = AuthColors.Body, fontFamily = Inter, fontWeight = FontWeight.Medium, fontSize = 13.ssp)
-            Spacer(Modifier.height(6.sdp))
+    // No list of building amenities here (lift, parking … are added once for the whole building):
+    // only what is inside this flat / room, typed by the landlord. Amenities saved earlier stay
+    // listed so they can be removed.
+    val catalogue = state.amenityGroups.flatMap { it.items }.associate { it.key to it.label }
+    panel.amenities.filterValues { it.equals("YES", true) }.keys.forEach { key ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("• " + (catalogue[key] ?: optionLabel(key)), color = AuthColors.Ink, fontFamily = Inter, fontSize = 14.ssp, modifier = Modifier.weight(1f))
+            IconButtonSmall(R.drawable.ic_delete, stringResource(R.string.add_property_delete)) { onIntent(AddPropertyIntent.RemoveFlatAmenity(key)) }
         }
-        AmenityRail(group.items.map { it.key }) { key, mod ->
-            val item = group.items.first { it.key == key }
-            val status = panel.amenities[key]
-            val building = key in state.amenities
-            val label = item.label + (status?.let { " · ${optionLabel(it)}" } ?: "") + if (building) " " + stringResource(R.string.apartment_building_mark) else ""
-            Chip(label, selected = status != null, modifier = mod, maxLines = 1) { onIntent(AddPropertyIntent.CycleFlatAmenity(key)) }
-        }
-        Spacer(Modifier.height(10.sdp))
     }
     panel.custom.forEachIndexed { i, label ->
         Row(verticalAlignment = Alignment.CenterVertically) {

@@ -104,6 +104,8 @@ data class AddPropertyState(
     val pricing: Map<String, String> = emptyMap(),
     val charges: List<Charge> = emptyList(),
     val chargeErrors: Map<Int, ChargeError> = emptyMap(),
+    /** "Benefits for tenants" (free electricity units, free Wi-Fi …), max 10. */
+    val benefits: List<String> = emptyList(),
 
     val utilities: Map<String, String> = emptyMap(),
     val policies: Map<String, String> = emptyMap(),
@@ -272,6 +274,8 @@ sealed interface AddPropertyIntent : UiIntent {
     data class CycleFlatAmenity(val key: String) : AddPropertyIntent
     data class AddFlatCustom(val label: String) : AddPropertyIntent
     data class RemoveFlatCustom(val index: Int) : AddPropertyIntent
+    /** Flat / room: drop an amenity saved earlier from the list (e.g. "Lift", now a building amenity). */
+    data class RemoveFlatAmenity(val key: String) : AddPropertyIntent
     data object SaveFlatAmenities : AddPropertyIntent
     data object CancelEditor : AddPropertyIntent
     data class DeleteUnit(val id: String) : AddPropertyIntent
@@ -289,6 +293,8 @@ sealed interface AddPropertyIntent : UiIntent {
     data object SaveBed : AddPropertyIntent
 
     data class AddCharge(val kind: String) : AddPropertyIntent
+    data class AddBenefit(val text: String) : AddPropertyIntent
+    data class RemoveBenefit(val index: Int) : AddPropertyIntent
     data class ChargeChanged(val index: Int, val charge: Charge) : AddPropertyIntent
     data class RemoveCharge(val index: Int) : AddPropertyIntent
 

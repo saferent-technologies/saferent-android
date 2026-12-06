@@ -56,6 +56,7 @@ sealed interface ApiResult<out T> {
 class SafeApiCall @Inject constructor(
     private val json: Json,
     private val logger: AppLogger,
+    private val planRequired: com.saferenttechnologies.android.core.session.PlanRequiredEvents = com.saferenttechnologies.android.core.session.PlanRequiredEvents(),
 ) {
 
     suspend operator fun <T> invoke(
@@ -74,11 +75,20 @@ class SafeApiCall @Inject constructor(
 
         val code = response.code()
         // Query strings can hold coordinates (geo/reverse?lat=…) → never logged.
-        val url = response.raw().request.url.newBuilder().query(null).build()
+        // Billing paths hold order / invoice ids → never logged either.
+        val billing = name.startsWith("billing", ignoreCase = true)
+        val url: Any = if (billing) "billing" else response.raw().request.url.newBuilder().query(null).build()
 
         if (code == HTTP_NOT_MODIFIED) {
             logger.d(TAG, "✓ $name → 304 Not Modified ($url)")
             return ApiResult.NotModified(response.headers())
+        }
+
+        if (code == HTTP_PAYMENT_REQUIRED) {
+            val info = response.toServerError(json).toPlanRequired(json)
+            logger.w(TAG, "✗ $name → HTTP 402 plan required reason=${info.reason}")
+            planRequired.emit(info)
+            return ApiResult.Failure(AppError.PlanRequired(info))
         }
 
         if (!response.isSuccessful) {
@@ -88,7 +98,7 @@ class SafeApiCall @Inject constructor(
             logger.w(
                 TAG,
                 "✗ $name → HTTP $code ($url) errorCode=${error.errorCode} " +
-                    if (blocked) "(account blocked)" else "reason=${error.reason} message=\"${error.message}\"",
+                    if (blocked) "(account blocked)" else if (billing) "reason=${error.reason}" else "reason=${error.reason} message=\"${error.message}\"",
             )
             return ApiResult.Failure(error.toAccountBlockedOrSelf(json))
         }
@@ -104,7 +114,7 @@ class SafeApiCall @Inject constructor(
                 httpCode = code,
                 message = envelope.message.ifBlank { AppError.Server(code).message },
             )
-            logger.w(TAG, "✗ $name → HTTP $code ($url) success=false message=\"${envelope.message}\"")
+            logger.w(TAG, "✗ $name → HTTP $code ($url) success=false" + if (billing) "" else " message=\"${envelope.message}\"")
             return ApiResult.Failure(error)
         }
 
@@ -123,6 +133,7 @@ class SafeApiCall @Inject constructor(
     private companion object {
         const val TAG = "SafeRent-Api"
         const val HTTP_NOT_MODIFIED = 304
+        const val HTTP_PAYMENT_REQUIRED = 402
     }
 }
 
@@ -157,5 +168,17 @@ internal fun Response<*>.toServerError(json: Json): AppError.Server {
         details = dto?.details?.takeUnless { it is kotlinx.serialization.json.JsonNull }?.toString(),
         message = dto?.message?.takeIf { it.isNotBlank() }
             ?: "Server error (${code()}). Please try again.",
+    )
+}
+
+/** 402 body: { errorCode: PLAN_REQUIRED, message, details: { feature, suggestedPlan, reason } }. */
+internal fun AppError.Server.toPlanRequired(json: Json): com.saferenttechnologies.android.domain.model.PlanRequiredInfo {
+    val d = details?.let { runCatching { json.parseToJsonElement(it) }.getOrNull() } as? kotlinx.serialization.json.JsonObject
+    fun text(k: String) = (d?.get(k) as? kotlinx.serialization.json.JsonPrimitive)?.takeUnless { it is kotlinx.serialization.json.JsonNull }?.content?.trim()?.ifBlank { null }
+    return com.saferenttechnologies.android.domain.model.PlanRequiredInfo(
+        message = message.takeUnless { it.startsWith("Server error (") }.orEmpty(),
+        feature = text("feature"),
+        suggestedPlan = text("suggestedPlan")?.uppercase(),
+        reason = text("reason")?.uppercase() ?: "FEATURE",
     )
 }

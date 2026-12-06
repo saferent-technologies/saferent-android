@@ -177,7 +177,7 @@ class PropertyRepositoryImpl @Inject constructor(
                         }
                     }
                 }
-                ),
+                ) + (pricing.benefits?.let { list -> mapOf("benefits" to buildJsonArray { list.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }) } ?: emptyMap()),
         )
         return unitCall("PUT pricing") {
             if (unitId == null) api.savePricing(id, body) else api.saveUnitPricing(id, unitId, body)

@@ -111,6 +111,10 @@ dependencies {
     implementation(libs.androidx.camera.effects)
     // QR codes (owner "QR codes" screen + in-app scanner)
     implementation(libs.zxing.core)
+    // Razorpay Standard Checkout (landlord plan payments). Second allowed third party SDK after ZXing.
+    // standard-core directly: the "checkout" wrapper AAR is empty and its namespace (com.razorpay)
+    // clashes with razorpay "core" on AGP 9 (manifest merger: namespace used in multiple libraries).
+    implementation(libs.razorpay.standard.core)
     implementation(libs.play.services.location)
 
     // Storage

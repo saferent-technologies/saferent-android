@@ -108,10 +108,6 @@ import java.util.TimeZone
 fun RegisterScreen(state: RegisterState, effects: Flow<RegisterEffect>, onIntent: (RegisterIntent) -> Unit) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(effects) { effects.collect { e -> if (e is RegisterEffect.Message) snackbar.showSnackbar(e.text) } }
-    if (state.camera) {
-        CameraCaptureScreen(mode = CameraMode.PHOTO, onCaptured = { onIntent(RegisterIntent.PhotoTaken(it)) }, onClose = { onIntent(RegisterIntent.Camera(false)) })
-        return
-    }
     Box(Modifier.fillMaxSize().background(AuthColors.Background)) {
         val selected = state.selected
         when {
@@ -131,6 +127,10 @@ fun RegisterScreen(state: RegisterState, effects: Flow<RegisterEffect>, onIntent
             dismissButton = { TextButton(onClick = { onIntent(RegisterIntent.AskDelete(false)) }) { Text(stringResource(R.string.add_property_cancel), color = AuthColors.Body, fontFamily = Inter) } },
             containerColor = AuthColors.Card,
         )
+    }
+    // Camera on top of the screen (not instead of it) → back on the same scroll position after a photo.
+    if (state.camera) {
+        CameraCaptureScreen(mode = CameraMode.PHOTO, onCaptured = { onIntent(RegisterIntent.PhotoTaken(it)) }, onClose = { onIntent(RegisterIntent.Camera(false)) })
     }
 }
 

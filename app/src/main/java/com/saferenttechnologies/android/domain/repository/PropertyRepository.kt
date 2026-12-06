@@ -33,7 +33,8 @@ data class PropertyPatch(
 )
 
 /** PUT pricing (property or one unit): rent, deposit and terms (rentals only). */
-data class PricingInput(val values: TypedValues, val charges: List<Charge>)
+/** [benefits] null = not sent (keeps what the server has). */
+data class PricingInput(val values: TypedValues, val charges: List<Charge>, val benefits: List<String>? = null)
 
 /** A duplex floor (PUT units/{id}/floors). */
 data class FloorInput(val floorNumber: Int, val bedrooms: Int, val bathrooms: Int, val kitchens: Int, val livingRooms: Int)

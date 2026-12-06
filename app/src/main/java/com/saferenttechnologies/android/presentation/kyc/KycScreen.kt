@@ -80,6 +80,8 @@ fun KycScreen(state: KycState, effects: Flow<KycEffect>, onIntent: (KycIntent) -
         onIntent(KycIntent.Resumed)
         onPauseOrDispose { }
     }
+    // ID form scroll lives here: the document camera below replaces the form for a moment.
+    val idFormScroll = rememberScrollState()
     if (state.selfieCamera) {
         SelfieCaptureScreen(onTaken = { onIntent(KycIntent.SelfieTaken(it)) }, onClose = { onIntent(KycIntent.CloseSelfie) })
         return
@@ -101,7 +103,7 @@ fun KycScreen(state: KycState, effects: Flow<KycEffect>, onIntent: (KycIntent) -
     }
     val camera = rememberPermissionRequester(AppPermission.CAMERA)
     state.idForm?.let { form ->
-        IdFormScreen(form, state.busy, onIntent, onCamera = { side -> camera.request { granted -> if (granted) onIntent(KycIntent.IdCamera(side)) } })
+        IdFormScreen(form, state.busy, onIntent, onCamera = { side -> camera.request { granted -> if (granted) onIntent(KycIntent.IdCamera(side)) } }, scroll = idFormScroll)
         return
     }
     BackHandler { onIntent(KycIntent.Close) }

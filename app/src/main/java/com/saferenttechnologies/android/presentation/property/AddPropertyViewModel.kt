@@ -70,6 +70,8 @@ class AddPropertyViewModel @Inject constructor(
     private val videoUploads: com.saferenttechnologies.android.domain.repository.VideoUploadQueue,
     private val kyc: com.saferenttechnologies.android.domain.repository.KycRepository,
     private val compliance: com.saferenttechnologies.android.domain.repository.ComplianceRepository,
+    private val billing: com.saferenttechnologies.android.domain.repository.BillingRepository,
+    private val planRequired: com.saferenttechnologies.android.core.session.PlanRequiredEvents,
     sessionEvents: SessionEvents,
 ) : MviViewModel<AddPropertyState, AddPropertyIntent, AddPropertyEffect>(AddPropertyState()) {
 
@@ -207,6 +209,10 @@ class AddPropertyViewModel @Inject constructor(
                 val label = intent.label.trim().take(60)
                 if (label.isEmpty() || p.custom.any { it.equals(label, true) }) this else copy(flatPanel = p.copy(custom = p.custom + label, saved = false))
             }
+            is AddPropertyIntent.RemoveFlatAmenity -> setState {
+                val p = flatPanel ?: return@setState this
+                copy(flatPanel = p.copy(amenities = p.amenities - intent.key, saved = false))
+            }
             is AddPropertyIntent.RemoveFlatCustom -> setState {
                 val p = flatPanel ?: return@setState this
                 copy(flatPanel = p.copy(custom = p.custom.filterIndexed { i, _ -> i != intent.index }, saved = false))
@@ -238,6 +244,10 @@ class AddPropertyViewModel @Inject constructor(
                 if (mutate { repository.addBed(it, roomId, number, rent) }) setState { copy(bedDraft = null) }
             }
 
+            is AddPropertyIntent.AddBenefit -> intent.text.trim().take(PropertyForms.BENEFIT_MAX).takeIf { it.isNotEmpty() }?.let { b ->
+                setState { if (benefits.size >= PropertyForms.BENEFITS_MAX || benefits.any { it.equals(b, true) }) this else copy(benefits = benefits + b) }
+            }
+            is AddPropertyIntent.RemoveBenefit -> setState { copy(benefits = benefits.filterIndexed { i, _ -> i != intent.index }) }
             is AddPropertyIntent.AddCharge -> setState { copy(charges = charges + Charge(intent.kind, "FIXED_MONTHLY", frequency = "MONTHLY")) }
             is AddPropertyIntent.ChargeChanged -> setState {
                 val list = charges.toMutableList().also { if (intent.index in it.indices) it[intent.index] = intent.charge }
@@ -357,6 +367,7 @@ class AddPropertyViewModel @Inject constructor(
                 building = p.building,
                 pricing = p.pricing.ifEmpty { pricing },
                 charges = p.charges.ifEmpty { charges },
+                benefits = p.benefits.ifEmpty { benefits },
             )
         }
         watchUploads(p.id)
@@ -520,6 +531,11 @@ class AddPropertyViewModel @Inject constructor(
         val typeKey = state.selectedTypeKey ?: return false
         if (state.property != null) return patch(next) { it.copy(listingType = state.listingType) }
         setState { copy(saving = true) }
+        // New property: no live plan for this type and no free property left → that group's plans first.
+        if (!planCovers(typeKey)) {
+            setState { copy(saving = false) }
+            return false
+        }
         val r = createDraft(typeKey, state.listingType, state.basic["title"])
         setState { copy(saving = false) }
         return when (r) {
@@ -532,6 +548,33 @@ class AddPropertyViewModel @Inject constructor(
                 false
             }
         }
+    }
+
+    /**
+     * Billing check before the form. Any failure → let it through (the server answers 402
+     * TYPE_NOT_COVERED / FREE_USED_UP while enforcement is on, and the plan sheet opens).
+     */
+    private suspend fun planCovers(typeKey: String): Boolean {
+        val me = (billing.me() as? AppResult.Success)?.data ?: return true
+        if (!me.enforcement) return true
+        // The free property is still there → this one can be it.
+        if (me.free?.status in setOf("AVAILABLE", "RESET")) return true
+        val plans = (billing.plans() as? AppResult.Success)?.data?.plans.orEmpty()
+        val group = com.saferenttechnologies.android.domain.model.BillingGroups.groupOf(typeKey, currentState.types?.type(typeKey)?.category, plans)
+        if (me.covered(group, typeKey)) return true
+        // Same sheet as a 402: "Plan needed" + why, then See plans (this group) / SafeRent Complete / Not now.
+        planRequired.emit(
+            com.saferenttechnologies.android.domain.model.PlanRequiredInfo(
+                message = "",
+                feature = null,
+                suggestedPlan = null,
+                reason = "PLAN_NEEDED",
+                group = group,
+                groupLabel = plans.firstOrNull { it.family == group }?.groupLabel?.ifBlank { null },
+                typeLabel = currentState.types?.type(typeKey)?.label?.ifBlank { null },
+            ),
+        )
+        return false
     }
 
     private suspend fun saveLocation(next: Int): Boolean {
@@ -565,7 +608,15 @@ class AddPropertyViewModel @Inject constructor(
         if (!validate(fields, state.pricing) || chargeErrors.isNotEmpty()) return false
         // Only shown fields (e.g. no "paid by" without agreement charges; no old rent due day).
         val values = FormVisibility.clean(fields, state.pricing)
-        return mutate { repository.savePricing(id, PricingInput(TypedValues(fields, values), state.charges)) } && patch(next) { it }
+        return mutate { repository.savePricing(
+            id,
+            PricingInput(
+                TypedValues(fields, values),
+                state.charges,
+                // Sent when there are benefits, or to clear ones saved before.
+                state.benefits.takeIf { it.isNotEmpty() || state.property?.benefits?.isNotEmpty() == true },
+            ),
+        ) } && patch(next) { it }
     }
 
     /** Optional step: saves only the sections the landlord filled in. */

@@ -151,6 +151,8 @@ data class Property(
     val building: Map<String, String> = emptyMap(),
     val pricing: Map<String, String> = emptyMap(),
     val charges: List<Charge> = emptyList(),
+    /** Extras for tenants, e.g. "200 units of electricity free every month" (pricing.benefits). */
+    val benefits: List<String> = emptyList(),
     val units: List<PropertyUnit> = emptyList(),
     val rooms: List<PropertyRoom> = emptyList(),
     val images: List<PropertyImage> = emptyList(),

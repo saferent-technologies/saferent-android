@@ -151,7 +151,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
 @AndroidEntryPoint
-class MainActivity : ComponentActivity() {
+class MainActivity : ComponentActivity(), com.razorpay.PaymentResultWithDataListener {
 
     private val splashViewModel: SplashViewModel by viewModels()
     private val onboardingViewModel: OnboardingViewModel by viewModels()
@@ -199,6 +199,7 @@ class MainActivity : ComponentActivity() {
     private val comparisonViewModel: com.saferenttechnologies.android.presentation.smart.ComparisonViewModel by viewModels()
     private val qrViewModel: com.saferenttechnologies.android.presentation.smart.QrViewModel by viewModels()
     private val reminderViewModel: com.saferenttechnologies.android.presentation.smart.ReminderViewModel by viewModels()
+    private val billingViewModel: com.saferenttechnologies.android.presentation.billing.BillingViewModel by viewModels()
     private val tenantFurnitureViewModel: com.saferenttechnologies.android.presentation.furnishings.TenantFurnitureViewModel by viewModels()
 
     @Inject
@@ -206,6 +207,10 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var blockedAccountStore: BlockedAccountStore
+
+    /** Every HTTP 402 PLAN_REQUIRED → one sheet (see PlanRequiredSheet). */
+    @Inject
+    lateinit var planRequiredEvents: com.saferenttechnologies.android.core.session.PlanRequiredEvents
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // System splash (colour only) stays until the saved splash is read → no flash.
@@ -222,6 +227,8 @@ class MainActivity : ComponentActivity() {
         )
         // Tapped a notification while the app was closed (system tray → launcher with data extras).
         if (savedInstanceState == null) handleNotificationIntent(intent)
+        // Warms up Razorpay Checkout so "Pay" opens fast.
+        runCatching { com.razorpay.Checkout.preload(applicationContext) }
         setContent {
             CompositionLocalProvider(LocalPermissionManager provides permissionManager) {
                 SafeRentTheme {
@@ -269,6 +276,15 @@ class MainActivity : ComponentActivity() {
                     val comparisonState by comparisonViewModel.state.collectAsState()
                     val qrState by qrViewModel.state.collectAsState()
                     val reminderState by reminderViewModel.state.collectAsState()
+                    val billingState by billingViewModel.state.collectAsState()
+                    // HTTP 402 from any screen → plan sheet (one at a time).
+                    var planRequired by remember { mutableStateOf<com.saferenttechnologies.android.domain.model.PlanRequiredInfo?>(null) }
+                    LaunchedEffect(Unit) {
+                        planRequiredEvents.events.collect { info ->
+                            if (planRequired == null) planRequired = info
+                            billingViewModel.refreshQuietly()
+                        }
+                    }
                     // QR action that needs the property loaded first (team: inspection / furniture).
                     var qrPending by remember { mutableStateOf<Pair<String, String>?>(null) }
                     val notSafeRentQr = stringResource(R.string.qr_not_saferent)
@@ -527,6 +543,8 @@ class MainActivity : ComponentActivity() {
                                     NavRoute.Explore -> if (homeViewModel.state.value.activeRole == UserRole.TENANT) {
                                         tenantHomeViewModel.onIntent(TenantHomeIntent.OpenExplore)
                                     }
+                                    NavRoute.Billing -> billingViewModel.onIntent(com.saferenttechnologies.android.presentation.billing.BillingIntent.Open)
+                                    NavRoute.Referrals -> billingViewModel.onIntent(com.saferenttechnologies.android.presentation.billing.BillingIntent.OpenReferral)
                                     else -> Unit // Home / Notifications: nothing to open on top
                                 }
                             }
@@ -618,12 +636,33 @@ class MainActivity : ComponentActivity() {
                     }
 
                     Box(Modifier.fillMaxSize()) {
+                    planRequired?.let { info ->
+                        if (homeState.user != null) com.saferenttechnologies.android.presentation.billing.PlanRequiredSheet(
+                            info = info,
+                            onPrimary = { action ->
+                                planRequired = null
+                                billingViewModel.onIntent(
+                                    when (action) {
+                                        com.saferenttechnologies.android.presentation.billing.PlanRequiredAction.RENEW -> com.saferenttechnologies.android.presentation.billing.BillingIntent.OpenRenew(info.suggestedPlan)
+                                        // Plans on the tab of suggestedPlan's group (looked up in /billing/plans), that plan highlighted.
+                                        com.saferenttechnologies.android.presentation.billing.PlanRequiredAction.UPGRADE, com.saferenttechnologies.android.presentation.billing.PlanRequiredAction.SEE_PLANS -> com.saferenttechnologies.android.presentation.billing.BillingIntent.OpenPlans(info.suggestedPlan, info.group)
+                                    },
+                                )
+                            },
+                            // TYPE_NOT_COVERED: the plan for every property type.
+                            onComplete = {
+                                planRequired = null
+                                billingViewModel.onIntent(com.saferenttechnologies.android.presentation.billing.BillingIntent.OpenPlans("COMPLETE", com.saferenttechnologies.android.domain.model.BillingGroups.ALL))
+                            },
+                            onDismiss = { planRequired = null },
+                        )
+                    }
                     // ---------------- bottom bar (tab screens only) ----------------
                     val landlordRole = homeState.activeRole != UserRole.TENANT
                     val atAppLevel = !showSplash && blockedInfo == null && onboardingState.isFinished && authState.isSignedIn &&
                         postLoginState.error == null && postLoginState.destination != null && homeState.user != null &&
                         !(postLoginState.destination is PostLoginDestination.UserProfile && userProfileState.dashboard == null)
-                    val overlayOpen = addPropertyState.isOpen || supportState.isOpen || kycState.isOpen || userProfileState.editing || ownerDetailsState.isOpen || inspectionsState.isOpen || registerState.isOpen ||
+                    val overlayOpen = billingState.isOpen || tenantsState.isOpen || addPropertyState.isOpen || supportState.isOpen || kycState.isOpen || userProfileState.editing || ownerDetailsState.isOpen || inspectionsState.isOpen || registerState.isOpen ||
                         tenantVisitsState.isOpen || hostVisitsState.isOpen || safetyState.isOpen || emergencyState.isOpen || complianceState.isOpen || societyState.isOpen ||
                         comparisonState.isOpen || qrState.isOpen || qrState.scanning || tenantCheckState.isOpen || leaseDetailState.isOpen || tenantPaymentsState.isOpen ||
                         tenantLeasesState.isOpen || rentState.isOpen || announcementsState.isOpen || transactionsState.isOpen ||
@@ -716,6 +755,9 @@ class MainActivity : ComponentActivity() {
                             }
 
                         homeState.user == null -> LoadingScreen()
+
+                        // Plans and billing: above everything (a 402 sheet can open it from any screen).
+                        billingState.isOpen -> com.saferenttechnologies.android.presentation.billing.BillingScreen(billingState, billingViewModel.effect, billingViewModel::onIntent) { openRazorpay(it) }
 
                         // Help & support and owner verification: above everything that opens them
                         // (add property wizard, lease, rent, property, profile).
@@ -1080,6 +1122,7 @@ class MainActivity : ComponentActivity() {
                                 AccountLink(R.drawable.ic_campaign, getString(R.string.ann_title), { announcementsViewModel.onIntent(AnnouncementsIntent.Open(landlord = false)) }),
                                 AccountLink(R.drawable.ic_notifications, getString(R.string.account_notifications), { notificationsViewModel.onIntent(NotificationsIntent.Open) }),
                             ) else listOf(
+                                AccountLink(R.drawable.ic_star, getString(R.string.billing_title), { billingViewModel.onIntent(com.saferenttechnologies.android.presentation.billing.BillingIntent.Open) }),
                                 AccountLink(R.drawable.ic_document, getString(R.string.account_transactions), { transactionsViewModel.onIntent(TransactionsIntent.Open) }),
                                 AccountLink(R.drawable.ic_my_location, getString(R.string.visit_host_title), { hostVisitsViewModel.onIntent(com.saferenttechnologies.android.presentation.visits.HostVisitsIntent.Open(null)) }),
                             ) + listOfNotNull(
@@ -1292,6 +1335,52 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Billing open → fresh plan status when coming back (e.g. from a UPI app).
+        if (billingViewModel.state.value.isOpen) billingViewModel.refreshQuietly()
+    }
+
+    /** Razorpay Standard Checkout for a billing order (key + order come from our server; no prices from the app). */
+    private fun openRazorpay(c: com.saferenttechnologies.android.domain.model.BillingCheckout) {
+        val key = c.keyId
+        val order = c.gatewayOrderId
+        if (key.isNullOrBlank() || order.isNullOrBlank()) return billingViewModel.onIntent(com.saferenttechnologies.android.presentation.billing.BillingIntent.RazorpayFailed)
+        runCatching {
+            val options = org.json.JSONObject().apply {
+                put("name", "SafeRent")
+                put("order_id", order)
+                put("amount", c.amountPaise)
+                put("currency", c.currency)
+                put(
+                    "prefill",
+                    org.json.JSONObject().apply {
+                        if (c.prefillName.isNotBlank()) put("name", c.prefillName)
+                        if (c.prefillEmail.isNotBlank()) put("email", c.prefillEmail)
+                        if (c.prefillContact.isNotBlank()) put("contact", c.prefillContact)
+                    },
+                )
+                put("theme", org.json.JSONObject().put("color", "#E2622B"))
+            }
+            com.razorpay.Checkout().apply { setKeyID(key) }.open(this, options)
+        }.onFailure { billingViewModel.onIntent(com.saferenttechnologies.android.presentation.billing.BillingIntent.RazorpayFailed) }
+    }
+
+    override fun onPaymentSuccess(razorpayPaymentId: String?, paymentData: com.razorpay.PaymentData?) {
+        billingViewModel.onIntent(
+            com.saferenttechnologies.android.presentation.billing.BillingIntent.RazorpaySuccess(
+                paymentId = razorpayPaymentId ?: paymentData?.paymentId,
+                gatewayOrderId = paymentData?.orderId,
+                signature = paymentData?.signature,
+            ),
+        )
+    }
+
+    override fun onPaymentError(code: Int, response: String?, paymentData: com.razorpay.PaymentData?) {
+        // Cancelled or failed: the order stays open 30 minutes ("Try again"). Response text is never logged.
+        billingViewModel.onIntent(com.saferenttechnologies.android.presentation.billing.BillingIntent.RazorpayFailed)
     }
 
     override fun onNewIntent(intent: Intent) {

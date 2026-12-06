@@ -61,7 +61,7 @@ object PropertyForms {
             listOf(
                 f("monthlyRent", FieldType.MONEY, required = true, min = 0.0),
                 f("securityDeposit", FieldType.MONEY, min = 0.0),
-                f("advanceRentMonths", FieldType.INTEGER, min = 0.0, max = 24.0),
+                // No "advance rent": the security deposit is the advance (Dec 2026).
                 f("lockInPeriodMonths", FieldType.INTEGER, min = 0.0, max = 120.0),
                 f("noticePeriodDays", FieldType.INTEGER, min = 0.0, max = 365.0),
                 f("rentNegotiable", FieldType.DISCLOSURE, options = disclosure(types)),
@@ -174,6 +174,10 @@ object PropertyForms {
     )
 
     fun policies(types: PropertyTypes?, pg: Boolean = false): List<FieldDef> = policyGuests(types) + policyHouse(types, pg)
+
+    /** "Benefits for tenants": at most 10, each up to 100 characters. */
+    const val BENEFITS_MAX = 10
+    const val BENEFIT_MAX = 100
 
     /** Extra house rule: title 2–80, description ≤ 500, at most 30. */
     const val RULE_TITLE_MAX = 80

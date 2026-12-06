@@ -134,7 +134,14 @@ private fun IdOption(title: String, note: String, recommended: Boolean = false, 
 
 /** The chosen ID: how to get it + file / number / photos, then "Upload". */
 @Composable
-internal fun IdFormScreen(form: IdForm, busy: Boolean, onIntent: (KycIntent) -> Unit, onCamera: (side: String) -> Unit) {
+internal fun IdFormScreen(
+    form: IdForm,
+    busy: Boolean,
+    onIntent: (KycIntent) -> Unit,
+    onCamera: (side: String) -> Unit,
+    /** Owned by KycScreen so the document camera doesn't reset the scroll position. */
+    scroll: androidx.compose.foundation.ScrollState = rememberScrollState(),
+) {
     BackHandler(enabled = !busy) { onIntent(KycIntent.CloseIdForm) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -155,7 +162,7 @@ internal fun IdFormScreen(form: IdForm, busy: Boolean, onIntent: (KycIntent) -> 
             Spacer(Modifier.width(12.sdp))
             Text(stringResource(form.type.title()), color = AuthColors.Ink, fontFamily = PlusJakartaSans, fontWeight = FontWeight.Bold, fontSize = 17.ssp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         }
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.sdp), verticalArrangement = Arrangement.spacedBy(12.sdp)) {
+        Column(Modifier.weight(1f).verticalScroll(scroll).padding(16.sdp), verticalArrangement = Arrangement.spacedBy(12.sdp)) {
             // How to get it.
             Text(
                 stringResource(form.type.howTo()),

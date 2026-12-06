@@ -45,7 +45,8 @@ enum class AppTab(val icon: Int, val label: Int) {
     ;
 
     companion object {
-        val LANDLORD = listOf(HOME, PROPERTIES, TENANTS, REQUESTS, PROFILE)
+        // Tenants left the bar (Dec 2026): it opens from the dashboard as a normal screen with back.
+        val LANDLORD = listOf(HOME, PROPERTIES, REQUESTS, PROFILE)
         val TENANT = listOf(HOME, EXPLORE, REQUESTS, DOCUMENTS, PROFILE)
     }
 }

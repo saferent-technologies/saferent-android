@@ -149,8 +149,9 @@ fun PropertyDto.toDomain(): Property {
         latitude = latitude?.contentOrNull?.toDoubleOrNull(),
         longitude = longitude?.contentOrNull?.toDoubleOrNull(),
         building = building?.primitives().orEmpty(),
-        pricing = pricingObj?.primitives(skip = setOf("charges")).orEmpty(),
+        pricing = pricingObj?.primitives(skip = setOf("charges", "benefits")).orEmpty(),
         charges = charges,
+        benefits = (pricingObj?.get("benefits") as? JsonArray)?.mapNotNull { e -> e.asText()?.trim()?.ifBlank { null } }.orEmpty(),
         units = units.map { u ->
             // attributes { bhkType } and pricing { monthlyRent } are flattened into the values.
             val nested = (u["attributes"] as? JsonObject)?.primitives().orEmpty() +

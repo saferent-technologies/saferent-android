@@ -66,6 +66,12 @@ sealed interface AppError {
         override val message: String = "Phone sign-in is turned off right now",
     ) : AppError
 
+    /** 402 PLAN_REQUIRED — the landlord's plan doesn't cover this. A bottom sheet offers plans or renew. */
+    data class PlanRequired(
+        val info: PlanRequiredInfo,
+        override val message: String = info.message.ifBlank { "Upgrade your plan to use this feature." },
+    ) : AppError
+
     data class Parse(
         override val message: String = "Unexpected response from the server.",
     ) : AppError

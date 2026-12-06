@@ -38,6 +38,14 @@ data class PushPayload(
             else -> null
         }
 
+        /** Billing pushes (payments, renewals, free plan, offers) → the Billing screen. */
+        val BILLING_TYPES = setOf(
+            "PAYMENT_SUCCESS", "PAYMENT_FAILED", "PLAN_RENEWAL_REMINDER", "PLAN_GRACE", "PLAN_EXPIRED",
+            "FREE_SLOT_USED_UP", "REFUND_PROCESSED", "OFFER_FOR_YOU",
+        )
+
+        fun billingLink(data: Map<String, String>): String? = if (data[EXTRA_TYPE]?.uppercase() in BILLING_TYPES) "/billing" else null
+
         /** SAFETY_EXPIRY (data.propertyId) → that property's Safety form. */
         fun safetyLink(data: Map<String, String>): String? {
             if (data[EXTRA_TYPE]?.uppercase() != "SAFETY_EXPIRY") return null
@@ -69,7 +77,7 @@ data class PushPayload(
                 notificationId = data[EXTRA_NOTIFICATION_ID].orEmpty(),
                 title = title.orEmpty(),
                 body = body.orEmpty(),
-                link = visitLink(data) ?: safetyLink(data) ?: complianceLink(data) ?: com.saferenttechnologies.android.domain.model.LeaseLinks.withLeaseId(
+                link = billingLink(data) ?: visitLink(data) ?: safetyLink(data) ?: complianceLink(data) ?: com.saferenttechnologies.android.domain.model.LeaseLinks.withLeaseId(
                     data[EXTRA_LINK].orEmpty(),
                     data["leaseId"] ?: data["lease_id"],
                 ),
