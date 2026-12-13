@@ -1163,6 +1163,14 @@
     <string name="account_sign_out">Sign out</string>
     <string name="account_signing_out">Signing out…</string>
     <string name="account_sign_out_title">Sign out of SafeRent?</string>
+    <string name="account_settings">Settings</string>
+    <string name="account_delete_type">Type DELETE to confirm</string>
+    <string name="account_delete">Delete account</string>
+    <string name="account_deleting">Deleting account…</string>
+    <string name="account_delete_title">Delete your SafeRent account?</string>
+    <string name="account_delete_body">Your profile, documents and listings are removed and you are signed out. Records we must keep by law (payments, invoices, signed leases) are kept as the privacy policy says. This can\'t be undone.</string>
+    <string name="account_delete_confirm">Delete</string>
+    <string name="account_delete_failed">Couldn\'t delete the account</string>
     <string name="account_version">Version %1$s</string>
     <string name="account_transactions">Transactions</string>
     <string name="account_notifications">Notifications</string>
@@ -2420,6 +2428,13 @@
     <string name="billing_scheduled">Changes to %1$s at renewal</string>
     <string name="billing_keep_plan">Keep current plan</string>
     <string name="billing_renew">Renew</string>
+    <string name="plan_card_today">Your %1$s plan ends today</string>
+    <string name="plan_card_grace">Your %1$s plan has ended</string>
+    <string name="plan_card_grace_body">Everything works until %1$s. Renew to keep it that way.</string>
+    <string name="plan_card_grace_body_plain">Renew now to keep everything working.</string>
+    <string name="plan_card_expired">Your %1$s plan has expired</string>
+    <string name="plan_card_expired_body">Your listings are hidden and paid tools are read only. Renew to bring everything back.</string>
+    <string name="plan_card_expiring_body">Renew now so your listings and tools keep working.</string>
     <string name="billing_upgrade">Upgrade</string>
     <string name="billing_cancel_at_end">Cancel at end date</string>
     <string name="billing_resume">Resume</string>
@@ -2466,6 +2481,12 @@
     <string name="billing_valid">Valid %1$s to %2$s</string>
     <string name="billing_valid_till">Valid till %1$s</string>
     <string name="billing_pay">Pay %1$s</string>
+    <string name="billing_pay_plain">Pay</string>
+    <string name="billing_payment_pending">Payment pending. Your plan turns on when Google confirms it.</string>
+    <string name="billing_runs_until">Your plan runs until %1$s.</string>
+    <string name="billing_upgrade_note">Starts now. Unused days of your current plan are added, so it runs until %1$s.</string>
+    <string name="billing_store_unavailable">This plan can\'t be bought in the app yet.</string>
+    <string name="billing_play_note">Google Play shows how you can pay: Google Play or Razorpay (UPI, cards).</string>
     <string name="billing_switch_at_renewal">Switch at renewal</string>
     <string name="billing_confirming">Confirming payment</string>
     <string name="billing_confirming_body">This can take a few seconds. Please keep the app open.</string>
@@ -2540,7 +2561,19 @@
     <string name="plan_req_free_used">Free plan used</string>
     <string name="plan_req_expired">Plan expired</string>
     <string name="plan_req_default">Upgrade your plan to use this feature.</string>
+    <string name="plan_req_default_info">This feature isn\'t included in your current plan.</string>
+    <string name="plan_req_complete_info">See SafeRent Complete</string>
+    <string name="billing_no_plan_info">A plan lets you manage more units and use every feature.</string>
+    <string name="plan_card_see_plan">See plan</string>
+    <string name="plan_card_grace_info">Everything works until %1$s.</string>
+    <string name="plan_card_grace_info_plain">Everything works for a few more days.</string>
+    <string name="plan_card_expired_info">Your listings are hidden and paid tools are read only.</string>
+    <string name="plan_card_expiring_info">Listings and paid tools stop when the plan ends.</string>
     <string name="add_property_benefits">Benefits for tenants</string>
     <string name="add_property_benefits_hint">Extras that come with the rent, like 200 units of electricity free every month or free Wi-Fi.</string>
     <string name="add_property_add_benefit">Add a benefit</string>
+    <plurals name="plan_card_expiring">
+        <item quantity="one">Your %1$s plan ends in %2$d day</item>
+        <item quantity="other">Your %1$s plan ends in %2$d days</item>
+    </plurals>
 </resources>

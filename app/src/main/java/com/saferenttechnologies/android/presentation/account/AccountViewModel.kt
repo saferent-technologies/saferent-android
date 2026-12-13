@@ -19,12 +19,24 @@ data class AccountState(
     val support: SupportSettings = SupportSettings(),
     val legal: LegalSettings = LegalSettings(),
     val confirmSignOut: Boolean = false,
+    /** Delete account: confirm dialog, call running, server message when refused (e.g. active lease). */
+    val confirmDelete: Boolean = false,
+    val deleting: Boolean = false,
+    /** Typed confirmation: Delete works only once this is "DELETE". */
+    val deleteInput: String = "",
+    val deleteError: String? = null,
+    /** Deleted on the server → the screen signs out. */
+    val deleted: Boolean = false,
 ) : UiState
 
 sealed interface AccountIntent : UiIntent {
     data object Open : AccountIntent
     data object Close : AccountIntent
     data class AskSignOut(val show: Boolean) : AccountIntent
+    data class AskDelete(val show: Boolean) : AccountIntent
+    data class DeleteText(val text: String) : AccountIntent
+    data object ConfirmDelete : AccountIntent
+    data object DismissDeleteError : AccountIntent
 }
 
 sealed interface AccountEffect : UiEffect
@@ -33,6 +45,7 @@ sealed interface AccountEffect : UiEffect
 @HiltViewModel
 class AccountViewModel @Inject constructor(
     private val config: ConfigRepository,
+    private val account: com.saferenttechnologies.android.domain.repository.AccountRepository,
     sessionEvents: SessionEvents,
 ) : MviViewModel<AccountState, AccountIntent, AccountEffect>(AccountState()) {
 
@@ -48,6 +61,28 @@ class AccountViewModel @Inject constructor(
             }
             AccountIntent.Close -> setState { copy(isOpen = false, confirmSignOut = false) }
             is AccountIntent.AskSignOut -> setState { copy(confirmSignOut = intent.show) }
+            is AccountIntent.AskDelete -> when {
+                currentState.deleting -> Unit
+                !intent.show -> setState { copy(confirmDelete = false, deleteInput = "") }
+                else -> {
+                    // Ask the server first: an active lease / pending payment blocks deletion (its message is shown).
+                    setState { copy(deleting = true, deleteError = null) }
+                    when (val r = account.deletionBlocker()) {
+                        is com.saferenttechnologies.android.domain.model.AppResult.Success ->
+                            setState { if (r.data != null) copy(deleting = false, deleteError = r.data) else copy(deleting = false, confirmDelete = true, deleteInput = "") }
+                        is com.saferenttechnologies.android.domain.model.AppResult.Failure -> setState { copy(deleting = false, deleteError = r.error.message) }
+                    }
+                }
+            }
+            is AccountIntent.DeleteText -> setState { copy(deleteInput = intent.text.take(10)) }
+            AccountIntent.DismissDeleteError -> setState { copy(deleteError = null) }
+            AccountIntent.ConfirmDelete -> if (!currentState.deleting && currentState.deleteInput.trim() == "DELETE") {
+                setState { copy(confirmDelete = false, deleting = true, deleteError = null) }
+                when (val r = account.deleteAccount()) {
+                    is com.saferenttechnologies.android.domain.model.AppResult.Success -> setState { copy(deleting = false, deleted = true) }
+                    is com.saferenttechnologies.android.domain.model.AppResult.Failure -> setState { copy(deleting = false, deleteError = r.error.message) }
+                }
+            }
         }
     }
 }

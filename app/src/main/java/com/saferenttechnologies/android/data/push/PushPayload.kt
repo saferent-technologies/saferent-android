@@ -40,8 +40,8 @@ data class PushPayload(
 
         /** Billing pushes (payments, renewals, free plan, offers) → the Billing screen. */
         val BILLING_TYPES = setOf(
-            "PAYMENT_SUCCESS", "PAYMENT_FAILED", "PLAN_RENEWAL_REMINDER", "PLAN_GRACE", "PLAN_EXPIRED",
-            "FREE_SLOT_USED_UP", "REFUND_PROCESSED", "OFFER_FOR_YOU",
+            "PAYMENT_SUCCESS", "PAYMENT_FAILED", "PLAN_RENEWAL_REMINDER", "PLAN_RENEW_REMINDER", "PLAN_GRACE", "PLAN_EXPIRED",
+            "FREE_SLOT_USED_UP", "FREE_ENDING", "REFUND_PROCESSED", "REFUND_DONE", "OFFER_FOR_YOU",
         )
 
         fun billingLink(data: Map<String, String>): String? = if (data[EXTRA_TYPE]?.uppercase() in BILLING_TYPES) "/billing" else null

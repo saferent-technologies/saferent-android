@@ -97,7 +97,18 @@ data class BillingMe(
 // ======================= /billing/plans =======================
 
 /** One billing period of a plan with its own server price. */
-data class BillingPeriod(val months: Int, val pricePaise: Long, val savePercent: Int)
+data class BillingPeriod(
+    val months: Int,
+    /** Android price list from the server (also what Razorpay charges when the user picks it on the choice screen). */
+    val pricePaise: Long,
+    val savePercent: Int,
+    /** Google Play subscription product + prepaid base plan for this period (null = not sold in this app). */
+    val googleProductId: String? = null,
+    val googleBasePlanId: String? = null,
+)
+
+/** POST billing/google/intent: our order for one Play purchase. */
+data class GooglePlayIntent(val orderId: String, val obfuscatedAccountId: String, val productId: String, val basePlanId: String)
 data class BillingFeature(val key: String, val label: String, val included: Boolean?, val value: Int?)
 
 data class BillingPlan(
@@ -131,6 +142,8 @@ data class BillingCatalog(
     val addons: List<BillingAddon>,
     val free: BillingFreeInfo?,
     val gstPercent: Int,
+    /** Server: plans can be bought on this platform right now (false → show plans only, no prices / Pay). */
+    val sellable: Boolean = true,
 )
 
 // ======================= quote / checkout =======================
@@ -300,6 +313,41 @@ object BillingGroups {
             cat.contains("COMMERCIAL") -> COMMERCIAL
             cat.contains("LAND") || cat.contains("PLOT") || cat.contains("AGRI") || key.contains("PLOT") || key.contains("LAND") -> LAND
             else -> RESIDENTIAL
+        }
+    }
+}
+
+/**
+ * Dashboard "renew" card (pure, unit-tested): the most urgent plan. EXPIRED first, then GRACE,
+ * then a live plan ending within [WARN_DAYS] days. null = nothing to say.
+ */
+data class PlanReminder(
+    val kind: Kind,
+    val family: String,
+    val label: String,
+    val planCode: String?,
+    /** Days until the plan ends (0 = today). */
+    val daysLeft: Int,
+    /** Grace: last day everything still works ("" when unknown). */
+    val graceEndsAt: String,
+) {
+    enum class Kind { EXPIRING, GRACE, EXPIRED }
+
+    companion object {
+        const val WARN_DAYS = 7
+        private const val DAY = 24L * 60 * 60 * 1000
+
+        fun of(me: BillingMe?, nowMillis: Long = System.currentTimeMillis()): PlanReminder? {
+            val plans = me?.plans.orEmpty().filter { it.plan != null }
+            fun days(f: BillingFamily): Int? = f.daysLeft ?: f.endsAt?.let(IsoTime::parse)?.let { ((it - nowMillis).coerceAtLeast(0) / DAY).toInt() }
+            fun make(f: BillingFamily, kind: Kind) = PlanReminder(kind, f.family, f.groupLabel.ifBlank { f.plan?.name.orEmpty() }, f.plan?.code, days(f) ?: 0, f.graceEndsAt.orEmpty())
+            // Expired, or cancelled and already ended (not live any more).
+            plans.firstOrNull { it.status == "EXPIRED" || (it.status == "CANCELLED" && !it.live) }?.let { return make(it, Kind.EXPIRED) }
+            plans.firstOrNull { it.status == "GRACE" }?.let { return make(it, Kind.GRACE) }
+            return plans.filter { it.status == "ACTIVE" && !it.cancelAtPeriodEnd }
+                .mapNotNull { f -> days(f)?.takeIf { it <= WARN_DAYS }?.let { f to it } }
+                .minByOrNull { it.second }
+                ?.let { make(it.first, Kind.EXPIRING) }
         }
     }
 }

@@ -33,6 +33,7 @@ import com.saferenttechnologies.android.presentation.requests.RequestsScreen
 import com.saferenttechnologies.android.presentation.requests.RequestsIntent
 import com.saferenttechnologies.android.presentation.tenant.TenantReviewGateScreen
 import kotlinx.coroutines.launch
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.flow.first
 import com.saferenttechnologies.android.domain.model.RentBucket
 import com.saferenttechnologies.android.presentation.rent.TenantPaymentsViewModel
@@ -159,6 +160,8 @@ class MainActivity : ComponentActivity(), com.razorpay.PaymentResultWithDataList
     private val postLoginViewModel: PostLoginViewModel by viewModels()
     private val userProfileViewModel: UserProfileViewModel by viewModels()
     private val homeViewModel: HomeViewModel by viewModels()
+    /** Google Play Billing (plan purchases); the sheet needs this Activity. */
+    @Inject lateinit var playBilling: com.saferenttechnologies.android.data.billing.PlayBilling
     private val accountBlockedViewModel: AccountBlockedViewModel by viewModels()
     private val addPropertyViewModel: AddPropertyViewModel by viewModels()
     private val launchPermissionsViewModel: LaunchPermissionsViewModel by viewModels()
@@ -655,6 +658,7 @@ class MainActivity : ComponentActivity(), com.razorpay.PaymentResultWithDataList
                                 billingViewModel.onIntent(com.saferenttechnologies.android.presentation.billing.BillingIntent.OpenPlans("COMPLETE", com.saferenttechnologies.android.domain.model.BillingGroups.ALL))
                             },
                             onDismiss = { planRequired = null },
+                            inAppPurchase = billingState.inAppPurchase,
                         )
                     }
                     // ---------------- bottom bar (tab screens only) ----------------
@@ -757,7 +761,17 @@ class MainActivity : ComponentActivity(), com.razorpay.PaymentResultWithDataList
                         homeState.user == null -> LoadingScreen()
 
                         // Plans and billing: above everything (a 402 sheet can open it from any screen).
-                        billingState.isOpen -> com.saferenttechnologies.android.presentation.billing.BillingScreen(billingState, billingViewModel.effect, billingViewModel::onIntent) { openRazorpay(it) }
+                        billingState.isOpen -> com.saferenttechnologies.android.presentation.billing.BillingScreen(
+                            billingState, billingViewModel.effect, billingViewModel::onIntent,
+                            onOpenRazorpay = { openRazorpay(it) },
+                            onLaunchPlay = { i ->
+                                lifecycleScope.launch {
+                                    if (!playBilling.launch(this@MainActivity, i.productId, i.basePlanId, i.obfuscatedAccountId)) {
+                                        billingViewModel.onIntent(com.saferenttechnologies.android.presentation.billing.BillingIntent.PlayLaunchFailed)
+                                    }
+                                }
+                            },
+                        )
 
                         // Help & support and owner verification: above everything that opens them
                         // (add property wizard, lease, rent, property, profile).
@@ -1245,6 +1259,17 @@ class MainActivity : ComponentActivity(), com.razorpay.PaymentResultWithDataList
                                 onOpenLeases = { tenantLeasesViewModel.onIntent(TenantLeasesIntent.Open) },
                                 tenantInNotice = tenantHomeState.inNotice,
                                 landlordTop = {
+                                    // Plan ending / in grace / expired → small card with Renew (opens the plans, that plan preselected).
+                                    LaunchedEffect(Unit) { billingViewModel.refreshQuietly() }
+                                    com.saferenttechnologies.android.domain.model.PlanReminder.of(billingState.me)?.let { r ->
+                                        com.saferenttechnologies.android.presentation.billing.PlanRenewCard(r, billingState.inAppPurchase, Modifier.padding(bottom = 12.sdp)) {
+                                            // In app buying on → that plan preselected for paying; off → Plans and billing (plan status only).
+                                            billingViewModel.onIntent(
+                                                if (billingState.inAppPurchase) com.saferenttechnologies.android.presentation.billing.BillingIntent.OpenRenew(r.planCode)
+                                                else com.saferenttechnologies.android.presentation.billing.BillingIntent.Open,
+                                            )
+                                        }
+                                    }
                                     LaunchedEffect(Unit) { kycViewModel.onIntent(com.saferenttechnologies.android.presentation.kyc.KycIntent.LoadStatus) }
                                     com.saferenttechnologies.android.presentation.kyc.KycDashboardCard(
                                         kycState.status,
@@ -1273,6 +1298,7 @@ class MainActivity : ComponentActivity(), com.razorpay.PaymentResultWithDataList
                                 onRefresh = {
                                     com.saferenttechnologies.android.data.remote.ApiCache.clear()
                                     homeViewModel.onIntent(HomeIntent.RefreshSummary)
+                                    if (homeState.activeRole != UserRole.TENANT) billingViewModel.refreshQuietly()
                                     notificationsViewModel.onIntent(NotificationsIntent.RefreshBadge)
                                     requestsViewModel.onIntent(RequestsIntent.RefreshSummary(homeState.activeRole != UserRole.TENANT))
                                     if (homeState.activeRole == UserRole.TENANT) tenantHomeViewModel.onIntent(TenantHomeIntent.Refresh)
@@ -1294,6 +1320,8 @@ class MainActivity : ComponentActivity(), com.razorpay.PaymentResultWithDataList
                                 homeViewModel.onIntent(HomeIntent.Visible)
                                 notificationsViewModel.onIntent(NotificationsIntent.RefreshBadge)
                                 requestsViewModel.onIntent(RequestsIntent.RefreshSummary(homeState.activeRole != UserRole.TENANT))
+                                // Back from the website / another app (e.g. a plan bought on the web): fresh plan status + renew card.
+                                if (homeState.activeRole != UserRole.TENANT) billingViewModel.refreshQuietly()
                                 onPauseOrDispose { }
                             }
                         }
@@ -1335,6 +1363,13 @@ class MainActivity : ComponentActivity(), com.razorpay.PaymentResultWithDataList
                 }
             }
         }
+    }
+
+    /** Back to the foreground (e.g. after buying a plan on the website): GET billing/me, network only. */
+    override fun onStart() {
+        super.onStart()
+        val home = homeViewModel.state.value
+        if (home.user != null && home.activeRole == UserRole.LANDLORD) billingViewModel.refreshQuietly()
     }
 
     override fun onResume() {

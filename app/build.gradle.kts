@@ -115,6 +115,8 @@ dependencies {
     // standard-core directly: the "checkout" wrapper AAR is empty and its namespace (com.razorpay)
     // clashes with razorpay "core" on AGP 9 (manifest merger: namespace used in multiple libraries).
     implementation(libs.razorpay.standard.core)
+    // Google Play Billing: plans are bought in the app (Play policy), with user choice billing (Razorpay) in India.
+    implementation(libs.play.billing.ktx)
     implementation(libs.play.services.location)
 
     // Storage

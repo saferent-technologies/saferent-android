@@ -81,6 +81,24 @@ class AccountRepositoryImpl @Inject constructor(
             is ApiResult.Failure -> AppResult.Failure(r.error)
         }
 
+    override suspend fun deleteAccount(): AppResult<Unit> =
+        when (val r = safeApiCall("DELETE me") { api.deleteAccount() }) {
+            is ApiResult.Success, is ApiResult.NotModified -> AppResult.Success(Unit)
+            is ApiResult.Failure -> AppResult.Failure(r.error)
+        }
+
+    override suspend fun deletionBlocker(): AppResult<String?> =
+        when (val r = safeApiCall("GET me/deletion-check") { api.deletionCheck() }) {
+            is ApiResult.Success -> {
+                val o = r.data as? kotlinx.serialization.json.JsonObject
+                val can = (o?.get("canDelete") as? kotlinx.serialization.json.JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: true
+                val msg = ((o?.get("blocker") as? kotlinx.serialization.json.JsonObject)?.get("message") as? kotlinx.serialization.json.JsonPrimitive)?.content
+                AppResult.Success(if (can) null else msg?.takeIf { it.isNotBlank() } ?: "This account can't be deleted right now.")
+            }
+            is ApiResult.NotModified -> AppResult.Success(null)
+            is ApiResult.Failure -> AppResult.Failure(r.error)
+        }
+
     override suspend fun getSavedActiveRole(): UserRole? =
         dataStore.data
             .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }

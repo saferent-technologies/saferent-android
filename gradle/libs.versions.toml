@@ -30,6 +30,7 @@ googleServices = "4.4.4"
 camerax = "1.5.1"
 zxing = "3.5.3"
 razorpay = "1.7.23"
+playBilling = "9.1.0"
 playServicesLocation = "21.3.0"
 
 [libraries]
@@ -70,6 +71,7 @@ lottie-compose = { group = "com.airbnb.android", name = "lottie-compose", versio
 # QR codes: draw (property / flat) and read CameraX frames. Core only (pure Java, no Play services).
 zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
 razorpay-standard-core = { group = "com.razorpay", name = "standard-core", version.ref = "razorpay" }
+play-billing-ktx = { group = "com.android.billingclient", name = "billing-ktx", version.ref = "playBilling" }
 androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "work" }
 androidx-core-splashscreen = { group = "androidx.core", name = "core-splashscreen", version.ref = "coreSplashscreen" }
 # Firebase (phone OTP sign-in)

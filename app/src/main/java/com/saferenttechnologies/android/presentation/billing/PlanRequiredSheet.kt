@@ -40,7 +40,7 @@ val PlanRequiredInfo.offersComplete: Boolean get() = reason == "TYPE_NOT_COVERED
 /** One sheet for every HTTP 402 PLAN_REQUIRED, from any screen. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PlanRequiredSheet(info: PlanRequiredInfo, onPrimary: (PlanRequiredAction) -> Unit, onComplete: () -> Unit, onDismiss: () -> Unit) {
+fun PlanRequiredSheet(info: PlanRequiredInfo, onPrimary: (PlanRequiredAction) -> Unit, onComplete: () -> Unit, onDismiss: () -> Unit, inAppPurchase: Boolean = false) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = AuthColors.Background) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.sdp, vertical = 8.sdp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
@@ -51,7 +51,7 @@ fun PlanRequiredSheet(info: PlanRequiredInfo, onPrimary: (PlanRequiredAction) ->
                         "PLAN_NEEDED" -> R.string.plan_req_needed
                         "FREE_USED_UP" -> R.string.plan_req_free_used
                         "EXPIRED" -> R.string.plan_req_expired
-                        else -> R.string.plan_req_feature
+                        else -> if (inAppPurchase) R.string.plan_req_feature else R.string.plan_req_type
                     },
                 ),
                 color = AuthColors.Ink, fontFamily = PlusJakartaSans, fontWeight = FontWeight.ExtraBold, fontSize = 20.ssp,
@@ -64,10 +64,16 @@ fun PlanRequiredSheet(info: PlanRequiredInfo, onPrimary: (PlanRequiredAction) ->
                     info.typeLabel ?: stringResource(R.string.plan_req_this_property),
                     (info.groupLabel ?: stringResource(R.string.plan_req_this_type)).lowercase(),
                 )
-                else -> stringResource(R.string.plan_req_default)
+                else -> stringResource(if (inAppPurchase) R.string.plan_req_default else R.string.plan_req_default_info)
             }
             Text(body, color = AuthColors.Body, fontFamily = Inter, fontSize = 14.ssp)
             Spacer(Modifier.height(20.sdp))
+            // No buying in the app: the server message and a plain OK (no plans / buy / website).
+            if (!inAppPurchase) {
+                AuthPrimaryButton(text = stringResource(android.R.string.ok), enabled = true, loading = false, onClick = onDismiss, fontSize = 16.ssp)
+                Spacer(Modifier.height(8.sdp))
+                return@Column
+            }
             val action = info.action()
             AuthPrimaryButton(
                 text = stringResource(
@@ -84,7 +90,7 @@ fun PlanRequiredSheet(info: PlanRequiredInfo, onPrimary: (PlanRequiredAction) ->
             )
             if (info.offersComplete) {
                 Spacer(Modifier.height(10.sdp))
-                com.saferenttechnologies.android.presentation.property.OutlineAction(stringResource(R.string.plan_req_complete), modifier = Modifier.fillMaxWidth(), onClick = onComplete)
+                com.saferenttechnologies.android.presentation.property.OutlineAction(stringResource(if (inAppPurchase) R.string.plan_req_complete else R.string.plan_req_complete_info), modifier = Modifier.fillMaxWidth(), onClick = onComplete)
             }
             TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.billing_not_now), color = AuthColors.Body, fontFamily = Inter, fontSize = 15.ssp)

@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import retrofit2.Response
 import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.PUT
@@ -36,4 +37,12 @@ interface AccountApi {
 
     @POST("api/v1/auth/logout")
     suspend fun logout(@Body body: LogoutBody): Response<ApiEnvelope<JsonElement>>
+
+    /** data = { canDelete, blocker: { code, message } | null } */
+    @GET("api/v1/me/deletion-check")
+    suspend fun deletionCheck(): Response<ApiEnvelope<JsonElement>>
+
+    /** Deletes the signed in account (store rules: account deletion inside the app). */
+    @DELETE("api/v1/me")
+    suspend fun deleteAccount(): Response<ApiEnvelope<JsonElement>>
 }

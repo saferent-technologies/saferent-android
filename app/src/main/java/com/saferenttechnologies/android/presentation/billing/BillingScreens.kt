@@ -76,9 +76,12 @@ fun BillingScreen(
     onIntent: (BillingIntent) -> Unit,
     /** The Activity owns the Razorpay SDK (it gets the result callbacks). */
     onOpenRazorpay: (com.saferenttechnologies.android.domain.model.BillingCheckout) -> Unit,
+    /** The Activity launches Google Play's purchase sheet. */
+    onLaunchPlay: (com.saferenttechnologies.android.domain.model.GooglePlayIntent) -> Unit = {},
 ) {
     val context = LocalContext.current
     val notices = mapOf(
+        BillingNotice.PAYMENT_PENDING to stringResource(R.string.billing_payment_pending),
         BillingNotice.PAYMENT_NOT_THROUGH to stringResource(R.string.billing_not_through),
         BillingNotice.PAYMENTS_OFF to stringResource(R.string.billing_payments_off),
         BillingNotice.STILL_CONFIRMING to stringResource(R.string.billing_still_confirming),
@@ -94,6 +97,7 @@ fun BillingScreen(
                 is BillingEffect.ViewPdf -> if (!context.viewPdf(e.uri)) Toast.makeText(context, notices[BillingNotice.NO_PDF_APP].orEmpty(), Toast.LENGTH_LONG).show()
                 is BillingEffect.ReferralApplied -> Toast.makeText(context, context.getString(R.string.billing_referral_applied, e.rewardDays), Toast.LENGTH_LONG).show()
                 is BillingEffect.OpenRazorpay -> onOpenRazorpay(e.checkout)
+                is BillingEffect.LaunchPlay -> onLaunchPlay(e.intent)
             }
         }
     }
@@ -182,8 +186,10 @@ private fun Home(state: BillingState, onIntent: (BillingIntent) -> Unit) {
                     ) {
                         Text(b.message, color = color, fontFamily = Inter, fontWeight = FontWeight.Medium, fontSize = 13.ssp, modifier = Modifier.weight(1f))
                         Spacer(Modifier.width(8.sdp))
-                        OutlineAction(stringResource(R.string.billing_renew), compact = true) {
-                            onIntent(BillingIntent.OpenRenew(me.family(b.family ?: "RESIDENTIAL")?.plan?.code))
+                        if (state.inAppPurchase) {
+                            OutlineAction(stringResource(R.string.billing_renew), compact = true) {
+                                onIntent(BillingIntent.OpenRenew(me.family(b.family ?: "RESIDENTIAL")?.plan?.code))
+                            }
                         }
                     }
                     Spacer(Modifier.height(12.sdp))
@@ -196,22 +202,25 @@ private fun Home(state: BillingState, onIntent: (BillingIntent) -> Unit) {
                     }
                     Spacer(Modifier.height(12.sdp))
                 }
-                if (me.plans.isEmpty()) {
+                // Cancelled / expired plans that already ended aren't the landlord's plan any more: no card for them.
+                val current = me.plans.filter { !((it.status == "CANCELLED" || it.status == "EXPIRED") && !it.live) }
+                if (current.isEmpty()) {
                     Card {
-                        Text(stringResource(R.string.billing_no_plan_body), color = AuthColors.Body, fontFamily = Inter, fontSize = 13.ssp)
+                        Text(stringResource(if (state.inAppPurchase) R.string.billing_no_plan_body else R.string.billing_no_plan_info), color = AuthColors.Body, fontFamily = Inter, fontSize = 13.ssp)
                         OutlineAction(stringResource(R.string.billing_see_plans), modifier = Modifier.fillMaxWidth()) { onIntent(BillingIntent.OpenPlans()) }
                     }
                     Spacer(Modifier.height(12.sdp))
                 }
-                me.plans.forEach { f ->
-                    FamilyCard(f, state.actionBusy, onIntent)
+                current.forEach { f ->
+                    FamilyCard(f, state.actionBusy, state.inAppPurchase, onIntent)
                     Spacer(Modifier.height(12.sdp))
                 }
                 // Free card only while it matters: the free property is in use, or the landlord has no plan yet.
-                me.free?.takeIf { it.status == "IN_USE" || me.plans.isEmpty() }?.let { FreeCard(it, state.actionBusy, onIntent); Spacer(Modifier.height(12.sdp)) }
+                me.free?.takeIf { it.status == "IN_USE" || current.isEmpty() }?.let { FreeCard(it, state.actionBusy, onIntent); Spacer(Modifier.height(12.sdp)) }
                 val reports = me.balances.filter { it.addonCode == "TENANT_REPORT" }.sumOf { it.quantity }
                 val boosts = me.balances.filter { it.addonCode.startsWith("LISTING_BOOST") }.sumOf { it.quantity }
-                if (reports > 0 || boosts > 0) {
+                // Plan allowances only while a plan is running (the server should also send 0 after it ends).
+                if ((reports > 0 || boosts > 0) && current.any { it.live }) {
                     SectionTitle(stringResource(R.string.billing_included))
                     Card {
                         if (reports > 0) Text(stringResource(R.string.billing_tenant_reports_left, reports), color = AuthColors.Ink, fontFamily = Inter, fontSize = 14.ssp)
@@ -220,7 +229,7 @@ private fun Home(state: BillingState, onIntent: (BillingIntent) -> Unit) {
                     Spacer(Modifier.height(12.sdp))
                 }
                 LinkRow(R.drawable.ic_document, stringResource(R.string.billing_history), null) { onIntent(BillingIntent.OpenHistory) }
-                LinkRow(R.drawable.ic_star, stringResource(R.string.billing_redeem), null) { onIntent(BillingIntent.Redeem(true)) }
+                if (state.inAppPurchase) LinkRow(R.drawable.ic_star, stringResource(R.string.billing_redeem), null) { onIntent(BillingIntent.Redeem(true)) }
                 LinkRow(R.drawable.ic_share, stringResource(R.string.billing_refer), null) { onIntent(BillingIntent.OpenReferral) }
                 LinkRow(R.drawable.ic_edit, stringResource(R.string.billing_gstin), me.billingGstin ?: stringResource(R.string.billing_gstin_none)) { onIntent(BillingIntent.Gstin(true)) }
                 Spacer(Modifier.height(24.sdp))
@@ -230,7 +239,7 @@ private fun Home(state: BillingState, onIntent: (BillingIntent) -> Unit) {
 }
 
 @Composable
-private fun FamilyCard(f: BillingFamily, busy: Boolean, onIntent: (BillingIntent) -> Unit) {
+private fun FamilyCard(f: BillingFamily, busy: Boolean, inAppPurchase: Boolean, onIntent: (BillingIntent) -> Unit) {
     val familyName = f.groupLabel.ifBlank { groupName(f.family) }
     Card {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -241,7 +250,7 @@ private fun FamilyCard(f: BillingFamily, busy: Boolean, onIntent: (BillingIntent
             if (f.hasPlan) StatusPill(statusLabel(f.status), statusColor(f.status))
         }
         if (!f.hasPlan) {
-            Text(stringResource(R.string.billing_no_plan_body), color = AuthColors.Body, fontFamily = Inter, fontSize = 13.ssp)
+            Text(stringResource(if (inAppPurchase) R.string.billing_no_plan_body else R.string.billing_no_plan_info), color = AuthColors.Body, fontFamily = Inter, fontSize = 13.ssp)
             Spacer(Modifier.height(4.sdp))
             OutlineAction(stringResource(R.string.billing_see_plans), modifier = Modifier.fillMaxWidth()) { onIntent(BillingIntent.OpenPlans(family = f.family)) }
             return@Card
@@ -266,9 +275,14 @@ private fun FamilyCard(f: BillingFamily, busy: Boolean, onIntent: (BillingIntent
         }
         Spacer(Modifier.height(4.sdp))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.sdp)) {
-            OutlineAction(stringResource(R.string.billing_renew), compact = true, enabled = !busy) { onIntent(BillingIntent.OpenRenew(f.plan?.code)) }
+            // Renew / Upgrade only where plans can be bought in the app; otherwise just the plan list.
+            if (inAppPurchase) {
+                OutlineAction(stringResource(R.string.billing_renew), compact = true, enabled = !busy) { onIntent(BillingIntent.OpenRenew(f.plan?.code)) }
+            } else {
+                OutlineAction(stringResource(R.string.billing_see_plans), compact = true, enabled = !busy) { onIntent(BillingIntent.OpenPlans(f.plan?.code, f.family)) }
+            }
             // A plan with a unit limit can move up (the Plans screen lists what the admin offers).
-            if (f.status != "EXPIRED" && f.unitLimit != null) {
+            if (inAppPurchase && f.status != "EXPIRED" && f.unitLimit != null) {
                 OutlineAction(stringResource(R.string.billing_upgrade), compact = true, enabled = !busy) { onIntent(BillingIntent.OpenPlans(family = f.family)) }
             }
             if (f.status == "ACTIVE" && f.cancelAtPeriodEnd) {
@@ -340,7 +354,7 @@ private fun Plans(state: BillingState, onIntent: (BillingIntent) -> Unit) {
                     Spacer(Modifier.height(12.sdp))
                     val current = state.me?.family(state.family)?.plan?.code
                     state.plansOfFamily.forEach { p ->
-                        PlanCard(p, state.periodMonths, selected = p.code == state.planCode, suggested = p.code == state.highlightPlan, current = p.code == current) { onIntent(BillingIntent.SelectPlan(p.code)) }
+                        PlanCard(p, state.periodMonths, selected = p.code == state.planCode, suggested = p.code == state.highlightPlan, current = p.code == current, showPrice = state.canBuy, priceOf = state::priceOf) { onIntent(BillingIntent.SelectPlan(p.code)) }
                         Spacer(Modifier.height(10.sdp))
                     }
                     // Other tabs: a short pointer to the "everything" plan when the admin offers one.
@@ -353,7 +367,7 @@ private fun Plans(state: BillingState, onIntent: (BillingIntent) -> Unit) {
                         Spacer(Modifier.height(10.sdp))
                     }
                     val plan = state.selectedPlan
-                    if (plan != null) {
+                    if (plan != null && state.canBuy) {
                         if (plan.periods.size > 1) {
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.sdp)) {
                                 plan.periods.forEach { p ->
@@ -364,9 +378,12 @@ private fun Plans(state: BillingState, onIntent: (BillingIntent) -> Unit) {
                             }
                             Spacer(Modifier.height(12.sdp))
                         }
-                        CouponField(state, onIntent)
-                        Spacer(Modifier.height(12.sdp))
-                        QuoteBlock(state)
+                        // Google Play sets the price: no coupon field or server breakup there.
+                        if (state.playPeriod == null) {
+                            CouponField(state, onIntent)
+                            Spacer(Modifier.height(12.sdp))
+                            QuoteBlock(state)
+                        }
                         if (state.quoteErrorCode == "DOWNGRADE_AT_RENEWAL") {
                             Spacer(Modifier.height(8.sdp))
                             OutlineAction(stringResource(R.string.billing_switch_at_renewal), enabled = !state.actionBusy, modifier = Modifier.fillMaxWidth()) { onIntent(BillingIntent.SwitchAtRenewal) }
@@ -376,12 +393,16 @@ private fun Plans(state: BillingState, onIntent: (BillingIntent) -> Unit) {
                 }
             }
         }
-        PayBar(state, onIntent)
+        if (state.canBuy) PayBar(state, onIntent)
     }
 }
 
 @Composable
-private fun PlanCard(p: BillingPlan, periodMonths: Int?, selected: Boolean, suggested: Boolean, current: Boolean, onClick: () -> Unit) {
+private fun PlanCard(
+    p: BillingPlan, periodMonths: Int?, selected: Boolean, suggested: Boolean, current: Boolean, showPrice: Boolean = true,
+    priceOf: (com.saferenttechnologies.android.domain.model.BillingPeriod) -> String? = { null },
+    onClick: () -> Unit,
+) {
     val shape = RoundedCornerShape(16.sdp)
     val complete = p.family == BillingState.FAMILY_ALL
     Column(
@@ -399,9 +420,10 @@ private fun PlanCard(p: BillingPlan, periodMonths: Int?, selected: Boolean, sugg
             if (suggested) StatusPill(stringResource(R.string.billing_suggested), AuthColors.OrangeText)
         }
         // Price of the chosen period (same chip for every card), else the plan's first period.
-        (p.period(periodMonths) ?: p.periods.firstOrNull())?.let { per ->
+        if (showPrice) (p.period(periodMonths) ?: p.periods.firstOrNull())?.let { per ->
             Text(
-                BillingText.rupees(per.pricePaise) + " / " + periodLabel(per.months).lowercase(),
+                // Google Play's own price when this period is sold there, else the Android price list.
+                (priceOf(per) ?: BillingText.rupees(per.pricePaise)) + " / " + periodLabel(per.months).lowercase(),
                 color = AuthColors.OrangeText, fontFamily = Inter, fontWeight = FontWeight.SemiBold, fontSize = 15.ssp,
             )
         }
@@ -559,6 +581,7 @@ private fun Line(label: String, value: String, color: Color) {
 
 @Composable
 private fun PayBar(state: BillingState, onIntent: (BillingIntent) -> Unit) {
+    if (state.playPeriod != null) return PlayPayBar(state, onIntent)
     val q = state.quote ?: return
     Column(Modifier.fillMaxWidth().background(AuthColors.Background).padding(horizontal = 16.sdp, vertical = 10.sdp)) {
         state.payError?.let {
@@ -870,3 +893,87 @@ private fun humanCode(code: String) = code.lowercase().split('_').joinToString("
 
 /** 9.0 → "9", 4.5 → "4.5". */
 private fun trimNumber(d: Double) = if (d % 1.0 == 0.0) d.toInt().toString() else d.toString()
+
+/** Dashboard card: plan ending soon / in grace / expired, with Renew → plans (preselected). */
+@Composable
+fun PlanRenewCard(r: com.saferenttechnologies.android.domain.model.PlanReminder, inAppPurchase: Boolean, modifier: Modifier = Modifier, onRenew: () -> Unit) {
+    val kind = r.kind
+    val color = when (kind) {
+        com.saferenttechnologies.android.domain.model.PlanReminder.Kind.EXPIRED -> AuthColors.Error
+        com.saferenttechnologies.android.domain.model.PlanReminder.Kind.GRACE -> AuthColors.Error
+        com.saferenttechnologies.android.domain.model.PlanReminder.Kind.EXPIRING -> Amber
+    }
+    val label = r.label.ifBlank { stringResource(R.string.billing_title) }
+    val title = when (kind) {
+        com.saferenttechnologies.android.domain.model.PlanReminder.Kind.EXPIRED -> stringResource(R.string.plan_card_expired, label)
+        com.saferenttechnologies.android.domain.model.PlanReminder.Kind.GRACE -> stringResource(R.string.plan_card_grace, label)
+        com.saferenttechnologies.android.domain.model.PlanReminder.Kind.EXPIRING ->
+            if (r.daysLeft <= 0) stringResource(R.string.plan_card_today, label)
+            else androidx.compose.ui.res.pluralStringResource(R.plurals.plan_card_expiring, r.daysLeft, label, r.daysLeft)
+    }
+    val graceDay = com.saferenttechnologies.android.domain.model.IsoTime.prettyDay(r.graceEndsAt)
+    val body = when (kind) {
+        com.saferenttechnologies.android.domain.model.PlanReminder.Kind.EXPIRED -> stringResource(if (inAppPurchase) R.string.plan_card_expired_body else R.string.plan_card_expired_info)
+        com.saferenttechnologies.android.domain.model.PlanReminder.Kind.GRACE ->
+            if (graceDay.isNotBlank()) stringResource(if (inAppPurchase) R.string.plan_card_grace_body else R.string.plan_card_grace_info, graceDay)
+            else stringResource(if (inAppPurchase) R.string.plan_card_grace_body_plain else R.string.plan_card_grace_info_plain)
+        com.saferenttechnologies.android.domain.model.PlanReminder.Kind.EXPIRING -> stringResource(if (inAppPurchase) R.string.plan_card_expiring_body else R.string.plan_card_expiring_info)
+    }
+    Row(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(14.sdp)).background(color.copy(alpha = 0.08f))
+            .border(1.sdp, color.copy(alpha = 0.35f), RoundedCornerShape(14.sdp)).padding(12.sdp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(R.drawable.ic_star), null, tint = color, modifier = Modifier.size(20.sdp))
+        Spacer(Modifier.width(10.sdp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = AuthColors.Ink, fontFamily = Inter, fontWeight = FontWeight.SemiBold, fontSize = 14.ssp)
+            Text(body, color = AuthColors.Body, fontFamily = Inter, fontSize = 12.ssp)
+        }
+        Spacer(Modifier.width(8.sdp))
+        Text(
+            stringResource(if (inAppPurchase) R.string.billing_renew else R.string.plan_card_see_plan),
+            color = Color.White,
+            fontFamily = Inter,
+            fontWeight = FontWeight.Bold,
+            fontSize = 12.ssp,
+            modifier = Modifier.clip(RoundedCornerShape(50)).background(AuthColors.Orange).clickable(role = Role.Button, onClick = onRenew)
+                .padding(horizontal = 14.sdp, vertical = 8.sdp),
+        )
+    }
+}
+
+
+/** Google Play period: "Pay ₹199.00" with Play's price; Google shows Play or Razorpay (user choice) after this. */
+@Composable
+private fun PlayPayBar(state: BillingState, onIntent: (BillingIntent) -> Unit) {
+    val price = state.playPrice
+    Column(Modifier.fillMaxWidth().background(AuthColors.Background).padding(horizontal = 16.sdp, vertical = 10.sdp)) {
+        state.payError?.let {
+            Text(it, color = AuthColors.Error, fontFamily = Inter, fontSize = 13.ssp)
+            Spacer(Modifier.height(6.sdp))
+        }
+        // New end date from the quote; an upgrade starts now with the unused days added.
+        state.quote?.let { q ->
+            val line = when {
+                q.purpose == "UPGRADE" -> stringResource(R.string.billing_upgrade_note, BillingText.date(q.endsAt))
+                q.endsAt != null -> stringResource(R.string.billing_runs_until, BillingText.date(q.endsAt))
+                else -> null
+            }
+            line?.let { Text(it, color = AuthColors.Body, fontFamily = Inter, fontSize = 12.ssp); Spacer(Modifier.height(6.sdp)) }
+        }
+        if (price == null && state.storePrices.isNotEmpty()) {
+            Text(stringResource(R.string.billing_store_unavailable), color = AuthColors.Body, fontFamily = Inter, fontSize = 12.ssp)
+            Spacer(Modifier.height(6.sdp))
+        }
+        AuthPrimaryButton(
+            text = if (price != null) stringResource(R.string.billing_pay, price) else stringResource(R.string.billing_pay_plain),
+            enabled = price != null && !state.paying,
+            loading = state.paying,
+            onClick = { onIntent(BillingIntent.Pay) },
+            fontSize = 16.ssp,
+        )
+        Spacer(Modifier.height(4.sdp))
+        Text(stringResource(R.string.billing_play_note), color = AuthColors.Muted, fontFamily = Inter, fontSize = 11.ssp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+    }
+}

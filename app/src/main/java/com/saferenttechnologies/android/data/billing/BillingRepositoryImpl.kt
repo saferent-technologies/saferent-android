@@ -67,6 +67,23 @@ class BillingRepositoryImpl @Inject constructor(
     override suspend fun quote(request: BillingRequest) =
         call("billing POST quote", { api.quote(BillingMapper.requestBody(request)) }, clearCache = false) { d, _ -> BillingMapper.quote(d) }
 
+    override suspend fun googleIntent(planCode: String, months: Int) =
+        call("billing POST google intent", { api.googleIntent(buildJsonObject { put("planCode", planCode); put("periodMonths", months) }) }) { d, _ -> BillingMapper.googleIntent(d) }
+
+    override suspend fun googleVerify(purchaseToken: String, productId: String, orderId: String?) =
+        call("billing POST google verify", {
+            api.googleVerify(buildJsonObject {
+                put("purchaseToken", purchaseToken)
+                put("productId", productId)
+                if (orderId != null) put("orderId", orderId)
+            })
+        }) { d, _ -> (d as? JsonObject)?.get("pending")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content == "true" } ?: false }
+
+    override suspend fun googleAlternative(orderId: String, externalTransactionToken: String) =
+        call("billing POST google alternative", {
+            api.googleAlternative(buildJsonObject { put("orderId", orderId); put("externalTransactionToken", externalTransactionToken) })
+        }) { d, _ -> BillingMapper.checkout(d) }
+
     override suspend fun checkout(request: BillingRequest, idempotencyKey: String) =
         call("billing POST checkout", { api.checkout(idempotencyKey, BillingMapper.requestBody(request)) }) { d, _ -> BillingMapper.checkout(d) }
 
@@ -148,6 +165,16 @@ class BillingRepositoryImpl @Inject constructor(
 
 /** JSON → billing models (pure). */
 object BillingMapper {
+    fun googleIntent(d: JsonElement): com.saferenttechnologies.android.domain.model.GooglePlayIntent? {
+        val o = d as? JsonObject ?: return null
+        return com.saferenttechnologies.android.domain.model.GooglePlayIntent(
+            orderId = o.strOrNull("orderId") ?: return null,
+            obfuscatedAccountId = o.strOrNull("obfuscatedAccountId") ?: return null,
+            productId = o.strOrNull("productId") ?: return null,
+            basePlanId = o.strOrNull("basePlanId") ?: return null,
+        )
+    }
+
     private fun JsonObject.obj(k: String) = this[k] as? JsonObject
     private fun JsonObject.arr(k: String) = (this[k] as? JsonArray).orEmpty()
     private fun JsonObject.prim(k: String) = (this[k] as? JsonPrimitive)?.takeUnless { it is JsonNull }
@@ -232,6 +259,7 @@ object BillingMapper {
     fun catalog(d: JsonElement): BillingCatalog? {
         val o = d as? JsonObject ?: return null
         return BillingCatalog(
+            sellable = o.prim("sellable")?.let { it.booleanOrNull ?: !it.content.equals("false", true) } ?: true,
             plans = o.arr("plans").mapNotNull { e ->
                 val p = e as? JsonObject ?: return@mapNotNull null
                 BillingPlan(
@@ -246,7 +274,11 @@ object BillingMapper {
                     unitLimit = p.int("unitLimit"),
                     unitLabel = p.str("unitLabel"),
                     periods = p.arr("periods").mapNotNull { x ->
-                        (x as? JsonObject)?.let { pr -> pr.int("months")?.takeIf { it > 0 }?.let { BillingPeriod(it, pr.paise("pricePaise"), pr.int("savePercent") ?: 0) } }
+                        (x as? JsonObject)?.let { pr ->
+                            pr.int("months")?.takeIf { it > 0 }?.let {
+                                BillingPeriod(it, pr.paise("pricePaise"), pr.int("savePercent") ?: 0, pr.strOrNull("googleProductId"), pr.strOrNull("googleBasePlanId"))
+                            }
+                        }
                     }.sortedBy { it.months },
                     features = p.arr("features").mapNotNull(::feature),
                 )
@@ -269,6 +301,8 @@ object BillingMapper {
             is BillingRequest.Addon -> { put("kind", "ADDON"); put("addonCode", r.addonCode); put("quantity", r.quantity) }
         }
         r.couponCode?.trim()?.uppercase()?.ifBlank { null }?.let { put("couponCode", it) }
+        // Android price list (quote / checkout / Razorpay picked on Google's choice screen).
+        put("platform", "android")
     }
 
     fun quote(d: JsonElement): BillingQuote? {

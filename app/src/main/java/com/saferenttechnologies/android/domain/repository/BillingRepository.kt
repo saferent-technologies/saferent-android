@@ -29,4 +29,10 @@ interface BillingRepository {
     suspend fun scheduleChange(family: String, planCode: String?): AppResult<BillingMe>
     suspend fun renewFreeListing(): AppResult<BillingMe>
     suspend fun saveGstin(gstin: String?): AppResult<BillingMe>
+
+    // ---- Google Play ----
+    suspend fun googleIntent(planCode: String, months: Int): AppResult<com.saferenttechnologies.android.domain.model.GooglePlayIntent>
+    /** Success(true) = 202 pending (Google confirms later); Success(false) = plan on. */
+    suspend fun googleVerify(purchaseToken: String, productId: String, orderId: String?): AppResult<Boolean>
+    suspend fun googleAlternative(orderId: String, externalTransactionToken: String): AppResult<BillingCheckout>
 }

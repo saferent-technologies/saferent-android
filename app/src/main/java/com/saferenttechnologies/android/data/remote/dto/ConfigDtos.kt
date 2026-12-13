@@ -143,6 +143,14 @@ data class PaymentsDto(
     val convenienceFee: ConvenienceFeeDto = ConvenienceFeeDto(),
     val minAmount: Double? = null,
     val maxAmount: Double? = null,
+    /** Buy plans inside the app, per platform (store billing: Google Play with user choice / Apple). On by default. */
+    val inAppPlans: InAppPlansDto = InAppPlansDto(),
+)
+
+@Serializable
+data class InAppPlansDto(
+    val android: Boolean = true,
+    val ios: Boolean = true,
 )
 
 @Serializable

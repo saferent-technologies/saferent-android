@@ -21,9 +21,22 @@ interface BillingApi {
     @GET("api/v1/billing/me")
     suspend fun me(): Response<ApiEnvelope<JsonElement>>
 
+    /** Android price list + Play product ids. */
     @Headers("Cache-Control: no-cache")
     @GET("api/v1/billing/plans")
-    suspend fun plans(): Response<ApiEnvelope<JsonElement>>
+    suspend fun plans(@Query("platform") platform: String = "android"): Response<ApiEnvelope<JsonElement>>
+
+    /** { planCode, periodMonths } → { orderId, obfuscatedAccountId, productId, basePlanId } */
+    @POST("api/v1/billing/google/intent")
+    suspend fun googleIntent(@Body body: JsonObject): Response<ApiEnvelope<JsonElement>>
+
+    /** { purchaseToken, productId, orderId? } → server checks with Google Play, turns the plan on, acknowledges. */
+    @POST("api/v1/billing/google/verify")
+    suspend fun googleVerify(@Body body: JsonObject): Response<ApiEnvelope<JsonElement>>
+
+    /** User picked Razorpay on Google's choice screen: { orderId, externalTransactionToken } → Razorpay checkout (same as checkout). */
+    @POST("api/v1/billing/google/alternative")
+    suspend fun googleAlternative(@Body body: JsonObject): Response<ApiEnvelope<JsonElement>>
 
     @POST("api/v1/billing/quote")
     suspend fun quote(@Body body: JsonObject): Response<ApiEnvelope<JsonElement>>

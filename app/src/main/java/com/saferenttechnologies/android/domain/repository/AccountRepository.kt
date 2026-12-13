@@ -24,6 +24,12 @@ interface AccountRepository {
     /** POST auth/logout { fcmToken } — server deletes this device's token. */
     suspend fun logout(fcmToken: String?): AppResult<Unit>
 
+    /** DELETE me: the account and its personal data go away (server rules decide what must be kept). */
+    suspend fun deleteAccount(): AppResult<Unit>
+
+    /** GET me/deletion-check → null = can delete; otherwise the server's reason to show (e.g. active lease). */
+    suspend fun deletionBlocker(): AppResult<String?>
+
     suspend fun getSavedActiveRole(): UserRole?
     suspend fun saveActiveRole(role: UserRole)
 }

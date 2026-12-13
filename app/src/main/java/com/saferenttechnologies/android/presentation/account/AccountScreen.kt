@@ -147,6 +147,8 @@ fun AccountScreen(
 
             Spacer(Modifier.height(16.sdp))
             Menu(listOf(AccountLink(R.drawable.ic_close, stringResource(if (signingOut) R.string.account_signing_out else R.string.account_sign_out), { if (!signingOut) onIntent(AccountIntent.AskSignOut(true)) }, danger = true)))
+            Heading(stringResource(R.string.account_settings))
+            Menu(listOf(AccountLink(R.drawable.ic_close, stringResource(if (state.deleting) R.string.account_deleting else R.string.account_delete), { if (!signingOut && !state.deleting) onIntent(AccountIntent.AskDelete(true)) }, danger = true)))
             Text(
                 stringResource(R.string.account_version, BuildConfig.VERSION_NAME),
                 color = AuthColors.Muted,
@@ -156,6 +158,41 @@ fun AccountScreen(
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
         }
+    }
+    // Deleted on the server → sign out here (Firebase + local data), back to login.
+    androidx.compose.runtime.LaunchedEffect(state.deleted) { if (state.deleted) onSignOut() }
+    if (state.confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { onIntent(AccountIntent.AskDelete(false)) },
+            title = { Text(stringResource(R.string.account_delete_title), fontFamily = PlusJakartaSans, fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    Text(stringResource(R.string.account_delete_body), fontFamily = Inter, color = AuthColors.Body)
+                    Spacer(Modifier.height(12.sdp))
+                    androidx.compose.material3.OutlinedTextField(
+                        value = state.deleteInput,
+                        onValueChange = { onIntent(AccountIntent.DeleteText(it)) },
+                        label = { Text(stringResource(R.string.account_delete_type)) },
+                        singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Characters),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { onIntent(AccountIntent.ConfirmDelete) }, enabled = state.deleteInput.trim() == "DELETE") { Text(stringResource(R.string.account_delete_confirm), color = if (state.deleteInput.trim() == "DELETE") AuthColors.Error else AuthColors.Muted, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = { TextButton(onClick = { onIntent(AccountIntent.AskDelete(false)) }) { Text(stringResource(android.R.string.cancel), color = AuthColors.Body) } },
+            containerColor = AuthColors.Card,
+        )
+    }
+    state.deleteError?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { onIntent(AccountIntent.DismissDeleteError) },
+            title = { Text(stringResource(R.string.account_delete_failed), fontFamily = PlusJakartaSans, fontWeight = FontWeight.Bold) },
+            text = { Text(msg, fontFamily = Inter, color = AuthColors.Body) },
+            confirmButton = { TextButton(onClick = { onIntent(AccountIntent.DismissDeleteError) }) { Text(stringResource(android.R.string.ok), color = AuthColors.OrangeText) } },
+            containerColor = AuthColors.Card,
+        )
     }
     if (state.confirmSignOut) {
         AlertDialog(

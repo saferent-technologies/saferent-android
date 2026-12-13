@@ -36,6 +36,10 @@ data class BillingSuccess(val title: String, val endsAt: String?)
 
 data class BillingState(
     val isOpen: Boolean = false,
+    /** Server config payments.inAppPlans.android (default on: Play policy). false: the app only shows plans. */
+    val inAppPurchase: Boolean = true,
+    /** Google Play prices: "productId|basePlanId" → "₹199.00" (from Play, what the user is charged there). */
+    val storePrices: Map<String, String> = emptyMap(),
     val page: BillingPage = BillingPage.HOME,
 
     // ---- home (/billing/me) ----
@@ -99,6 +103,15 @@ data class BillingState(
 ) : UiState {
     val plansOfFamily: List<BillingPlan> get() = catalog?.plans?.filter { it.family == family }.orEmpty()
     val selectedPlan: BillingPlan? get() = catalog?.plans?.firstOrNull { it.code == planCode }
+    /** Selected plan period when it is sold through Google Play. */
+    /** Pay / prices shown: config switch on and the server sells on Android now. */
+    val canBuy: Boolean get() = inAppPurchase && catalog?.sellable != false
+    val playPeriod: com.saferenttechnologies.android.domain.model.BillingPeriod?
+        get() = selectedPlan?.let { p -> p.period(periodMonths) ?: p.periods.firstOrNull() }?.takeIf { it.googleProductId != null && it.googleBasePlanId != null }
+    /** Play price of the selected period (null until Play answers / not in Play). */
+    val playPrice: String? get() = playPeriod?.let { storePrices[com.saferenttechnologies.android.data.billing.PlayBilling.key(it.googleProductId!!, it.googleBasePlanId!!)] }
+    fun priceOf(p: com.saferenttechnologies.android.domain.model.BillingPeriod): String? =
+        if (p.googleProductId != null && p.googleBasePlanId != null) storePrices[com.saferenttechnologies.android.data.billing.PlayBilling.key(p.googleProductId, p.googleBasePlanId)] else null
     /** Tabs: the groups present in /billing/plans, in the fixed order. */
     val groups: List<String> get() = com.saferenttechnologies.android.domain.model.BillingGroups.sorted(catalog?.plans?.map { it.family }.orEmpty())
 
@@ -130,6 +143,8 @@ sealed interface BillingIntent : UiIntent {
     data object SwitchAtRenewal : BillingIntent
 
     data object Pay : BillingIntent
+    /** Google's sheet couldn't open. */
+    data object PlayLaunchFailed : BillingIntent
     data class RazorpaySuccess(val paymentId: String?, val gatewayOrderId: String?, val signature: String?) : BillingIntent
     data object RazorpayFailed : BillingIntent
     data object TryAgain : BillingIntent
@@ -159,6 +174,8 @@ sealed interface BillingIntent : UiIntent {
 sealed interface BillingEffect : UiEffect {
     /** Open Razorpay Checkout with this order (the Activity owns the SDK). */
     data class OpenRazorpay(val checkout: BillingCheckout) : BillingEffect
+    /** Open Google Play's purchase sheet (the Activity launches it). */
+    data class LaunchPlay(val intent: com.saferenttechnologies.android.domain.model.GooglePlayIntent) : BillingEffect
     data class Message(val text: String) : BillingEffect
     /** Fixed texts the screen turns into strings. */
     data class Notice(val kind: BillingNotice) : BillingEffect
@@ -166,26 +183,42 @@ sealed interface BillingEffect : UiEffect {
     data class ReferralApplied(val rewardDays: Int) : BillingEffect
 }
 
-enum class BillingNotice { PAYMENT_NOT_THROUGH, PAYMENTS_OFF, STILL_CONFIRMING, INVOICE_SAVED, NO_PDF_APP, CANT_PAY }
+enum class BillingNotice { PAYMENT_PENDING, PAYMENT_NOT_THROUGH, PAYMENTS_OFF, STILL_CONFIRMING, INVOICE_SAVED, NO_PDF_APP, CANT_PAY }
 
 @HiltViewModel
 class BillingViewModel @Inject constructor(
     private val repository: BillingRepository,
     private val files: ReceiptFiles,
     sessionEvents: SessionEvents,
+    config: com.saferenttechnologies.android.domain.repository.ConfigRepository,
+    notifications: com.saferenttechnologies.android.domain.usecase.NotificationEvents,
+    private val play: com.saferenttechnologies.android.data.billing.PlayBilling,
 ) : MviViewModel<BillingState, BillingIntent, BillingEffect>(BillingState()) {
 
     private var quoteJob: Job? = null
+    /** Our order for the Play purchase that's on screen (null after it finished). */
+    private var playOrderId: String? = null
+    private var playRecovered = false
     private var pollJob: Job? = null
     /** One key per Pay tap; reused on retry; new when the selection changes. */
     private var idempotencyKey: String? = null
 
     init {
         viewModelScope.launch {
+            config.observeConfig().collect { c -> setState { copy(inAppPurchase = c.payments.inAppPlans) } }
+        }
+        viewModelScope.launch { play.events.collect { onPlayEvent(it) } }
+        // PAYMENT_SUCCESS / plan reminders while the app is open → fresh plan status (e.g. paid on the website).
+        viewModelScope.launch {
+            notifications.pushes.collect { p ->
+                if (p.type.uppercase() in com.saferenttechnologies.android.data.push.PushPayload.BILLING_TYPES) refreshQuietly()
+            }
+        }
+        viewModelScope.launch {
             sessionEvents.events.collect {
                 if (it == SessionEvent.SignedOut || it == SessionEvent.Expired) {
-                    quoteJob?.cancel(); pollJob?.cancel(); idempotencyKey = null
-                    setState { BillingState() }
+                    quoteJob?.cancel(); pollJob?.cancel(); idempotencyKey = null; playOrderId = null; playRecovered = false
+                    setState { BillingState(inAppPurchase = inAppPurchase) }
                 }
             }
         }
@@ -219,7 +252,8 @@ class BillingViewModel @Inject constructor(
             BillingIntent.RemoveCoupon -> { setState { copy(couponCode = null, couponInput = "", couponError = null) }; requote(now = true) }
             BillingIntent.SwitchAtRenewal -> switchAtRenewal()
 
-            BillingIntent.Pay -> pay()
+            BillingIntent.Pay -> if (currentState.canBuy) { if (currentState.playPeriod != null) playPay() else pay() }
+            BillingIntent.PlayLaunchFailed -> { playOrderId = null; setState { copy(paying = false) }; sendEffect(BillingEffect.Notice(BillingNotice.CANT_PAY)) }
             is BillingIntent.RazorpaySuccess -> verify(intent)
             BillingIntent.RazorpayFailed -> {
                 setState { copy(paying = false, payError = null) }
@@ -249,7 +283,7 @@ class BillingViewModel @Inject constructor(
 
             is BillingIntent.Redeem -> setState { copy(redeemOpen = intent.open, redeemInput = "", redeemError = null) }
             is BillingIntent.RedeemText -> setState { copy(redeemInput = intent.text.uppercase().filter { it.isLetterOrDigit() || it == '_' || it == '-' }.take(40), redeemError = null) }
-            BillingIntent.RedeemSubmit -> redeem()
+            BillingIntent.RedeemSubmit -> if (currentState.inAppPurchase) redeem()
 
             is BillingIntent.Gstin -> setState { copy(gstinOpen = intent.open, gstinInput = if (intent.open) me?.billingGstin.orEmpty() else "", gstinError = false) }
             is BillingIntent.GstinText -> setState { copy(gstinInput = intent.text.uppercase().filter { it.isLetterOrDigit() }.take(15), gstinError = false) }
@@ -296,6 +330,7 @@ class BillingViewModel @Inject constructor(
 
     /** Called by the host on app resume / after pushes so feature flags stay fresh. */
     fun refreshQuietly() {
+        recoverPlayPurchases()
         viewModelScope.launch {
             (repository.me() as? AppResult.Success)?.let { r -> setState { copy(me = r.data) } }
         }
@@ -318,7 +353,11 @@ class BillingViewModel @Inject constructor(
     private suspend fun ensureCatalog(): Boolean {
         if (currentState.catalog != null) return true
         when (val r = repository.plans()) {
-            is AppResult.Success -> setState { copy(catalog = r.data, catalogError = null) }
+            is AppResult.Success -> {
+                setState { copy(catalog = r.data, catalogError = null) }
+                val ids = r.data.plans.flatMap { p -> p.periods.mapNotNull { it.googleProductId } }
+                if (currentState.canBuy && ids.isNotEmpty()) viewModelScope.launch { val prices = play.prices(ids); setState { copy(storePrices = storePrices + prices) } }
+            }
             is AppResult.Failure -> setState { copy(catalogError = r.error.shown().orEmpty()) }
         }
         return currentState.catalog != null
@@ -384,6 +423,8 @@ class BillingViewModel @Inject constructor(
     private fun requote(now: Boolean = false) {
         quoteJob?.cancel()
         idempotencyKey = null
+        // No buying here → no /quote. (Play periods still get one: new end date / upgrade info; Play sets the price.)
+        if (!currentState.canBuy) return setState { copy(quote = null, quoting = false) }
         val req = request() ?: return setState { copy(quote = null, quoting = false) }
         setState { copy(quoting = true, quoteError = null, quoteErrorCode = null, payError = null, checkout = null) }
         quoteJob = viewModelScope.launch {
@@ -458,6 +499,83 @@ class BillingViewModel @Inject constructor(
         }
     }
 
+    // ---------------- Google Play ----------------
+
+    /** Our order first (ties the Play purchase to this account), then Google's sheet. */
+    private suspend fun playPay() {
+        val s = currentState
+        if (s.paying || s.confirming) return
+        val plan = s.selectedPlan ?: return
+        val period = s.playPeriod ?: return
+        if (s.playPrice == null) return sendEffect(BillingEffect.Notice(BillingNotice.CANT_PAY))
+        setState { copy(paying = true, payError = null) }
+        when (val r = repository.googleIntent(plan.code, period.months)) {
+            is AppResult.Success -> { playOrderId = r.data.orderId; sendEffect(BillingEffect.LaunchPlay(r.data)) }
+            is AppResult.Failure -> {
+                setState { copy(paying = false) }
+                if (r.error !is AppError.PlanRequired) setState { copy(payError = r.error.shown()) }
+            }
+        }
+    }
+
+    private suspend fun onPlayEvent(e: com.saferenttechnologies.android.data.billing.PlayEvent) {
+        when (e) {
+            is com.saferenttechnologies.android.data.billing.PlayEvent.Purchased -> {
+                if (e.pending) {
+                    // Bank / UPI approval still running: the plan turns on when Google confirms (we check again on the next start).
+                    setState { copy(paying = false) }
+                    return sendEffect(BillingEffect.Notice(BillingNotice.STILL_CONFIRMING))
+                }
+                setState { copy(paying = true, confirming = true, payError = null) }
+                when (val r = repository.googleVerify(e.purchaseToken, e.productId, playOrderId)) {
+                    is AppResult.Success -> {
+                        playOrderId = null
+                        if (r.data) {
+                            // 202: Google confirms later (notification turns the plan on).
+                            setState { copy(paying = false, confirming = false) }
+                            sendEffect(BillingEffect.Notice(BillingNotice.PAYMENT_PENDING))
+                        } else succeeded()
+                    }
+                    is AppResult.Failure -> setState { copy(paying = false, confirming = false, payError = r.error.shown()) }
+                }
+            }
+            is com.saferenttechnologies.android.data.billing.PlayEvent.AlternativeChosen -> {
+                // User picked Razorpay on Google's choice screen → Razorpay order for the same purchase.
+                val order = playOrderId ?: return setState { copy(paying = false) }
+                setState { copy(paying = true, payError = null) }
+                when (val r = repository.googleAlternative(order, e.externalTransactionToken)) {
+                    is AppResult.Success -> {
+                        val c = r.data
+                        if (c.keyId.isNullOrBlank() || c.gatewayOrderId.isNullOrBlank()) {
+                            setState { copy(paying = false) }
+                            return sendEffect(BillingEffect.Notice(BillingNotice.CANT_PAY))
+                        }
+                        setState { copy(checkout = c) }
+                        sendEffect(BillingEffect.OpenRazorpay(c))
+                    }
+                    is AppResult.Failure -> setState { copy(paying = false, payError = r.error.shown()) }
+                }
+            }
+            com.saferenttechnologies.android.data.billing.PlayEvent.Cancelled -> { playOrderId = null; setState { copy(paying = false) } }
+            is com.saferenttechnologies.android.data.billing.PlayEvent.Failed -> {
+                playOrderId = null
+                setState { copy(paying = false) }
+                sendEffect(BillingEffect.Notice(BillingNotice.PAYMENT_NOT_THROUGH))
+            }
+        }
+    }
+
+    /** Once per launch: Play purchases the server hasn't confirmed yet (app closed mid payment, pending approved later). */
+    private fun recoverPlayPurchases() {
+        if (playRecovered || !currentState.inAppPurchase) return
+        playRecovered = true
+        viewModelScope.launch {
+            var any = false
+            play.unfinished().forEach { p -> if ((repository.googleVerify(p.purchaseToken, p.productId, null) as? AppResult.Success)?.data == false) any = true }
+            if (any) loadMe()
+        }
+    }
+
     private suspend fun verify(i: BillingIntent.RazorpaySuccess) {
         val c = currentState.checkout ?: return setState { copy(paying = false) }
         val paymentId = i.paymentId?.ifBlank { null }
@@ -523,10 +641,11 @@ class BillingViewModel @Inject constructor(
         pollJob?.cancel()
         idempotencyKey = null
         val q = currentState.quote
-        setState { copy(paying = false, confirming = false, payError = null, checkout = null, success = BillingSuccess(q?.planName.orEmpty(), q?.endsAt)) }
+        val sel = currentState.selectedPlan
+        setState { copy(paying = false, confirming = false, payError = null, checkout = null, success = BillingSuccess(q?.planName ?: sel?.name.orEmpty(), q?.endsAt)) }
         loadMe()
         // Success text uses the real end date from /me when we have it.
-        val fam = q?.family?.let { currentState.me?.family(it) }
+        val fam = (q?.family ?: sel?.family)?.let { currentState.me?.family(it) }
         fam?.endsAt?.let { e -> setState { copy(success = success?.copy(endsAt = e)) } }
     }
 

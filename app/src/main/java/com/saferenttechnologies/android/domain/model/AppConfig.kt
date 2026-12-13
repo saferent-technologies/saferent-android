@@ -194,6 +194,8 @@ data class PaymentSettings(
     val convenienceFee: ConvenienceFee = ConvenienceFee(),
     val minAmount: Double? = null,
     val maxAmount: Double? = null,
+    /** Plans can be bought inside this app (Google Play, user choice → Razorpay). false = no prices / Pay in the app (kill switch). */
+    val inAppPlans: Boolean = true,
 )
 
 data class ReferralProgram(

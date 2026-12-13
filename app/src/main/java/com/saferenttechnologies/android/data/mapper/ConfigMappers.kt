@@ -184,6 +184,7 @@ fun PaymentsDto.toDomain() = PaymentSettings(
     convenienceFee = convenienceFee.toDomain(),
     minAmount = minAmount,
     maxAmount = maxAmount,
+    inAppPlans = inAppPlans.android,
 )
 
 fun ReferralProgramDto.toDomain() = ReferralProgram(
